@@ -1,0 +1,155 @@
+{
+  "os": {
+    "id": "debian",
+    "id_like": [],
+    "version_id": "13",
+    "pretty_name": "Debian GNU/Linux 13 (trixie)"
+  },
+  "arch": "aarch64",
+  "libc": "glibc",
+  "init": {
+    "kind": "systemd"
+  },
+  "kernel": {
+    "release": "6.12.47+rpt-rpi-v8",
+    "modules": [
+      {
+        "name": "wireguard",
+        "state": "available"
+      },
+      {
+        "name": "sch_cake",
+        "state": "available"
+      },
+      {
+        "name": "nf_tables",
+        "state": "loaded"
+      }
+    ]
+  },
+  "dbus": {
+    "status": "available",
+    "services": [
+      {
+        "name": "org.freedesktop.NetworkManager",
+        "active": true
+      },
+      {
+        "name": "org.freedesktop.network1",
+        "active": false
+      },
+      {
+        "name": "org.freedesktop.resolve1",
+        "active": false
+      }
+    ]
+  },
+  "binaries": [
+    {
+      "name": "nft",
+      "path": "/usr/sbin/nft"
+    },
+    {
+      "name": "iptables",
+      "path": "/usr/sbin/iptables"
+    },
+    {
+      "name": "iptables-legacy",
+      "path": null
+    },
+    {
+      "name": "dnsmasq",
+      "path": "/usr/sbin/dnsmasq"
+    },
+    {
+      "name": "hostapd",
+      "path": "/usr/sbin/hostapd"
+    },
+    {
+      "name": "wg",
+      "path": "/usr/bin/wg"
+    },
+    {
+      "name": "tailscale",
+      "path": "/usr/bin/tailscale"
+    },
+    {
+      "name": "cloudflared",
+      "path": null
+    },
+    {
+      "name": "docker",
+      "path": "/usr/bin/docker"
+    },
+    {
+      "name": "podman",
+      "path": null
+    },
+    {
+      "name": "apt",
+      "path": "/usr/bin/apt"
+    },
+    {
+      "name": "dnf",
+      "path": null
+    },
+    {
+      "name": "pacman",
+      "path": null
+    },
+    {
+      "name": "apk",
+      "path": null
+    },
+    {
+      "name": "netplan",
+      "path": null
+    },
+    {
+      "name": "ifup",
+      "path": "/usr/bin/ifup"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "docker0",
+      "kind": "bridge",
+      "driver": null,
+      "wireless": false,
+      "operstate": "down"
+    },
+    {
+      "name": "end0",
+      "kind": "ethernet",
+      "driver": "bcmgenet",
+      "wireless": false,
+      "operstate": "up"
+    },
+    {
+      "name": "lo",
+      "kind": "loopback",
+      "driver": null,
+      "wireless": false,
+      "operstate": "unknown"
+    },
+    {
+      "name": "tailscale0",
+      "kind": "tunnel",
+      "driver": null,
+      "wireless": false,
+      "operstate": "unknown"
+    },
+    {
+      "name": "wlan0",
+      "kind": "wireless",
+      "driver": "brcmfmac",
+      "wireless": true,
+      "operstate": "down"
+    }
+  ],
+  "board": {
+    "profile": "rpi4",
+    "model": "Raspberry Pi 4 Model B Rev 1.5",
+    "vendor": null
+  }
+}

@@ -1,0 +1,667 @@
+// Dev-only stand-in for lanfold-web's /api/v1 until the Rust server exists.
+// Registered with `apply: "serve"`, so `vite build` never includes it.
+//
+// Platform data is the real `lanfold detect --json --fixture <name>` output
+// (dev/fixtures/*.platform.json). Everything else is shaped after the design
+// canvas (gw-pi) and jittered so auto-refresh is visible.
+//
+//   LANFOLD_FIXTURE=ubuntu-24.04-netplan pnpm dev   # pick a fixture
+//   LANFOLD_FAKE_FAIL=overview pnpm dev            # make one endpoint 503
+
+import { readFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import type { Plugin } from "vite";
+import {
+  getFirewall,
+  getFirewallRuleset,
+  getLan,
+  resetFirewall,
+  resetLan,
+  saveFirewall,
+  saveLan,
+} from "./fake-network.ts";
+import {
+  flushArp,
+  getBandwidth,
+  getDevices,
+  getRoutes,
+  getWan,
+  getWifi,
+  rescanWifi,
+  resetDevices,
+  resetWan,
+  resetWifi,
+  saveDevices,
+  saveRoutes,
+  saveWan,
+  saveWifi,
+} from "./fake-m4.ts";
+import {
+  actionContainer,
+  getContainers,
+  getDiagnostics,
+  getGuest,
+  getIpv6,
+  getSqm,
+  getTailscale,
+  pruneContainers,
+  resetGuest,
+  resetIpv6,
+  resetSqm,
+  resetTailscale,
+  runDiagnostic,
+  saveGuest,
+  saveIpv6,
+  saveSqm,
+  saveTailscale,
+} from "./fake-m4-services.ts";
+import {
+  actionService,
+  createBackupArchive,
+  dismissAlert,
+  getAdmin,
+  getAlerts,
+  getBackup,
+  getLanguageSettings,
+  getSoftware,
+  getStartup,
+  getSystemSettings,
+  getTerminal,
+  markAllAlertsRead,
+  refreshSoftwareLists,
+  resetAdmin,
+  resetLanguageSettings,
+  resetSystemSettings,
+  saveAdmin,
+  saveBackup,
+  saveLanguageSettings,
+  saveStartup,
+  saveSystemSettings,
+  saveTerminal,
+  upgradePackage,
+} from "./fake-m4-system.ts";
+import {
+  addFleetMachine,
+  addPluginSource,
+  createApiToken,
+  deleteUser,
+  fleetAction,
+  getAudit,
+  getFleet,
+  getPlugins,
+  getUsers,
+  installPlugin,
+  inviteUser,
+  putAuditSettings,
+  putUsers,
+  revokeApiToken,
+  rollbackAuditSnapshot,
+  togglePlugin,
+  uninstallPlugin,
+  updateAllPlugins,
+} from "./fake-m5.ts";
+import {
+  handleSession,
+  hasCsrf,
+  historyForRange,
+  isAuthed,
+  loginOptions,
+  logs,
+  metricsStream,
+  processes,
+  readJson,
+  send as sendJson,
+  signalProcess,
+  startLogGenerator,
+  tailscaleLogin,
+} from "./fake-extra.ts";
+
+const FIXTURES = ["debian-13-nm-rpi4", "ubuntu-24.04-netplan", "alpine-openrc"] as const;
+type Fixture = (typeof FIXTURES)[number];
+
+function pickFixture(): Fixture {
+  const want = process.env.LANFOLD_FIXTURE ?? "debian-13-nm-rpi4";
+  const hit = FIXTURES.find((f) => f === want);
+  if (!hit) throw new Error(`unknown LANFOLD_FIXTURE ${want}; one of ${FIXTURES.join(", ")}`);
+  return hit;
+}
+
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+const started = Date.now();
+const jitter = (base: number, spread: number) => Math.max(0, base + (Math.random() - 0.5) * 2 * spread);
+
+function host() {
+  const uptime = 3 * 86400 + 4 * 3600 + 12 * 60 + Math.floor((Date.now() - started) / 1000);
+  return {
+    hostname: "gw-pi",
+    address: "10.0.0.1",
+    uptime_s: uptime,
+    boot_time: new Date(Date.now() - uptime * 1000).toISOString(),
+    load: [Number(jitter(0.42, 0.08).toFixed(2)), 0.38, 0.31],
+    cpu_percent: Math.round(jitter(11, 4)),
+    cpu_temp_c: Number(jitter(51.6, 0.8).toFixed(1)),
+    mem_total_b: 3.7 * GB,
+    mem_used_b: jitter(1.4, 0.05) * GB,
+    wan: { name: "uplink", health: "ok" },
+    unapplied: 2,
+  };
+}
+
+function overview() {
+  return {
+    lan_clients: 4,
+    lan_fixed: 2,
+    wan_rx_bps: jitter(18.4e6, 3e6),
+    wan_tx_bps: jitter(2.1e6, 0.5e6),
+    wan_device: "wlan1",
+    memory: [
+      { label_key: "overview.mem.available", used_b: 2.3 * GB, total_b: 3.7 * GB },
+      { label_key: "overview.mem.used", used_b: 1.4 * GB, total_b: 3.7 * GB },
+      { label_key: "overview.mem.buffered", used_b: 96 * MB, total_b: 3.7 * GB },
+      { label_key: "overview.mem.cached", used_b: 812 * MB, total_b: 3.7 * GB },
+      { label_key: "overview.mem.swap", used_b: 0, total_b: 1 * GB },
+    ],
+    storage: [
+      { mount: "/", device: "mmcblk0p2 · ext4", used_b: 11.8 * GB, total_b: 29 * GB },
+      { mount: "/boot/firmware", device: "vfat", used_b: 68 * MB, total_b: 510 * MB },
+      { mount: "/tmp", device: "tmpfs", used_b: 4 * MB, total_b: 1880 * MB },
+    ],
+    services: [
+      { name: "Tailscale", health: "ok", state: "running", detail: "100.101.12.7 · route + exit node" },
+      { name: "Docker", health: "warn", state: "4/5 running", detail: "nextapp exited (1)" },
+      { name: "portal-login.timer", health: "info", state: "waiting", detail: "next 12:05:02" },
+      { name: "dnsmasq (NM shared)", health: "ok", state: "running", detail: "4 leases" },
+    ],
+    leases: [
+      { hostname: "ARMZI-PC", ip: "10.0.0.10", mac: "3c:7c:3f:aa:10:01", expires_s: 42540 },
+      { hostname: "iPhone", ip: "10.0.0.57", mac: "a4:83:e7:12:34:56", expires_s: 37140 },
+      { hostname: "nas", ip: "10.0.0.20", mac: "00:11:32:ab:cd:ef", expires_s: null },
+      { hostname: null, ip: "10.0.0.188", mac: "b8:27:eb:00:11:22", expires_s: 25320 },
+    ],
+  };
+}
+
+function backends() {
+  return [
+    {
+      id: "network",
+      active: { name: "NetworkManager", version: "1.52.1" },
+      candidates: [
+        { name: "NetworkManager", state: "active" },
+        { name: "systemd-networkd", state: "available" },
+        { name: "netplan", state: "missing" },
+        { name: "ifupdown", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "firewall",
+      active: { name: "nftables", version: "1.1.3" },
+      candidates: [
+        { name: "nftables", state: "active" },
+        { name: "iptables-nft", state: "available" },
+        { name: "iptables-legacy", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "dhcp_dns",
+      active: { name: "dnsmasq", version: "2.91" },
+      candidates: [
+        { name: "dnsmasq", state: "active" },
+        { name: "systemd-resolved", state: "available" },
+        { name: "kea", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "wifi_ap",
+      active: { name: "NetworkManager", version: "AP mode" },
+      candidates: [
+        { name: "NetworkManager", state: "active" },
+        { name: "hostapd", state: "missing" },
+      ],
+      health: "warn",
+      mode: "auto",
+    },
+    {
+      id: "services",
+      active: { name: "systemd", version: "257" },
+      candidates: [
+        { name: "systemd", state: "active" },
+        { name: "OpenRC", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "containers",
+      active: { name: "Docker", version: "29.1.2" },
+      candidates: [
+        { name: "Docker", state: "active" },
+        { name: "Podman", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "packages",
+      active: { name: "apt", version: "3.0" },
+      candidates: [
+        { name: "apt", state: "active" },
+        { name: "dnf", state: "missing" },
+        { name: "pacman", state: "missing" },
+        { name: "apk", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "logs",
+      active: { name: "journald", version: "volatile" },
+      candidates: [
+        { name: "journald", state: "active" },
+        { name: "/var/log", state: "available" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "vpn",
+      active: { name: "WireGuard", version: "kernel" },
+      candidates: [
+        { name: "wireguard (kernel)", state: "active" },
+        { name: "wireguard-go", state: "missing" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+    {
+      id: "sensors",
+      active: { name: "hwmon + rpi", version: "board profile" },
+      candidates: [
+        { name: "hwmon", state: "active" },
+        { name: "thermal_zone", state: "active" },
+        { name: "rpi firmware", state: "active" },
+      ],
+      health: "ok",
+      mode: "auto",
+    },
+  ];
+}
+
+function interfaces() {
+  const up = 3 * 86400 + 4 * 3600 + 12 * 60 + Math.floor((Date.now() - started) / 1000);
+  return [
+    {
+      name: "uplink", zone: "wan", device: "wlan1", protocol: "dhcp", managed_by: null, health: "ok",
+      uptime_s: up, mac: "00:E0:4C:88:22:BB", rx_b: 41.2 * GB, tx_b: 6.9 * GB,
+      ipv4: ["172.16.41.87/22"], ipv6: ["fe80::2e0:4cff:fe88:22bb/64"],
+    },
+    {
+      name: "lan", zone: "lan", device: "eth0", protocol: "static", managed_by: null, health: "ok",
+      uptime_s: up, mac: "DC:A6:32:01:02:03", rx_b: 5.1 * GB, tx_b: 38.7 * GB,
+      ipv4: ["10.0.0.1/24"], ipv6: ["fe80::dea6:32ff:fe01:203/64"],
+    },
+    {
+      name: "tailscale", zone: "vpn", device: "tailscale0", protocol: "unmanaged", managed_by: "tailscaled",
+      health: "ok", uptime_s: up - 60, mac: null, rx_b: 1.8 * GB, tx_b: 2.3 * GB,
+      ipv4: ["100.101.12.7/32"], ipv6: ["fd7a:115c:a1e0::1/128"],
+    },
+    {
+      name: "docker", zone: "docker", device: "docker0", protocol: "unmanaged", managed_by: "dockerd",
+      health: "ok", uptime_s: up - 60, mac: "02:42:5E:7A:90:11", rx_b: 312 * MB, tx_b: 1.1 * GB,
+      ipv4: ["172.17.0.1/16"], ipv6: [],
+    },
+    {
+      name: "wifi-builtin", zone: null, device: "wlan0", protocol: "unmanaged", managed_by: null, health: "off",
+      uptime_s: null, mac: "DC:A6:32:01:02:04", rx_b: 0, tx_b: 0, ipv4: [], ipv6: [],
+    },
+  ];
+}
+
+export function fakeApi(): Plugin {
+  return {
+    name: "lanfold-fake-api",
+    apply: "serve",
+    configureServer(server) {
+      const fixture = pickFixture();
+      const platformPath = fileURLToPath(new URL(`./fixtures/${fixture}.platform.json`, import.meta.url));
+      const platform: unknown = JSON.parse(readFileSync(platformPath, "utf8"));
+      const failing = new Set((process.env.LANFOLD_FAKE_FAIL ?? "").split(",").filter(Boolean));
+
+      startLogGenerator();
+
+      server.middlewares.use("/api/v1", (req, res) => {
+        void handle(req, res).catch(() => sendJson(res, 500, { code: "internal", message_key: "error.agent_unavailable" }));
+      });
+
+      const handle = async (req: IncomingMessage, res: ServerResponse) => {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        const path = url.pathname;
+        const method = req.method ?? "GET";
+        const notFound = () => sendJson(res, 404, { code: "not_found", message_key: "error.not_found" });
+
+        // Public: login options and the session endpoint itself.
+        if (path === "/login-options" && method === "GET") return sendJson(res, 200, loginOptions());
+        if (path === "/session" && ["GET", "POST", "DELETE"].includes(method)) {
+          if (method !== "GET" && method !== "POST" && !hasCsrf(req)) {
+            return sendJson(res, 403, { code: "csrf", message_key: "error.csrf" });
+          }
+          return handleSession(req, res, method);
+        }
+        if (path === "/session/tailscale" && method === "POST") return tailscaleLogin(res);
+
+        if (!isAuthed(req)) return sendJson(res, 401, { code: "unauthenticated", message_key: "error.unauthenticated" });
+
+        if (method === "POST" || method === "PUT" || method === "DELETE") {
+          if (!hasCsrf(req)) return sendJson(res, 403, { code: "csrf", message_key: "error.csrf" });
+          const m = /^\/processes\/(\d+)\/signal$/.exec(path);
+          if (m && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { signal?: unknown } | null;
+            const r = signalProcess(Number(m[1]), typeof body?.signal === "string" ? body.signal : "");
+            return sendJson(res, r.status, r.body);
+          }
+          if (path === "/lan" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLan>[0] | null;
+            return body ? sendJson(res, 200, saveLan(body, false)) : notFound();
+          }
+          if (path === "/lan/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLan>[0] | null;
+            return sendJson(res, 200, saveLan(body ?? getLan(), true));
+          }
+          if (path === "/lan/reset" && method === "POST") {
+            return sendJson(res, 200, resetLan());
+          }
+          if (path === "/firewall" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveFirewall>[0] | null;
+            return body ? sendJson(res, 200, saveFirewall(body, false)) : notFound();
+          }
+          if (path === "/firewall/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveFirewall>[0] | null;
+            return sendJson(res, 200, saveFirewall(body ?? getFirewall(), true));
+          }
+          if (path === "/firewall/reset" && method === "POST") {
+            return sendJson(res, 200, resetFirewall());
+          }
+          if (path === "/routes/flush-arp" && method === "POST") {
+            return sendJson(res, 200, flushArp());
+          }
+          if (path === "/routes" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveRoutes>[0] | null;
+            return body ? sendJson(res, 200, saveRoutes(body)) : notFound();
+          }
+          if (path === "/devices" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveDevices>[0] | null;
+            return body ? sendJson(res, 200, saveDevices(body, false)) : notFound();
+          }
+          if (path === "/devices/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveDevices>[0] | null;
+            return sendJson(res, 200, saveDevices(body ?? getDevices(), true));
+          }
+          if (path === "/devices/reset" && method === "POST") {
+            return sendJson(res, 200, resetDevices());
+          }
+          if (path === "/wan" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWan>[0] | null;
+            return body ? sendJson(res, 200, saveWan(body, false)) : notFound();
+          }
+          if (path === "/wan/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWan>[0] | null;
+            return sendJson(res, 200, saveWan(body ?? getWan(), true));
+          }
+          if (path === "/wan/reset" && method === "POST") {
+            return sendJson(res, 200, resetWan());
+          }
+          if (path === "/wifi" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWifi>[0] | null;
+            return body ? sendJson(res, 200, saveWifi(body, false)) : notFound();
+          }
+          if (path === "/wifi/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWifi>[0] | null;
+            return sendJson(res, 200, saveWifi(body ?? getWifi(), true));
+          }
+          if (path === "/wifi/reset" && method === "POST") {
+            return sendJson(res, 200, resetWifi());
+          }
+          if (path === "/wifi/scan" && method === "POST") {
+            return sendJson(res, 200, rescanWifi());
+          }
+          if (path === "/guest" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveGuest>[0] | null;
+            return body ? sendJson(res, 200, saveGuest(body, false)) : notFound();
+          }
+          if (path === "/guest/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveGuest>[0] | null;
+            return sendJson(res, 200, saveGuest(body ?? getGuest(), true));
+          }
+          if (path === "/guest/reset" && method === "POST") {
+            return sendJson(res, 200, resetGuest());
+          }
+          if (path === "/ipv6" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveIpv6>[0] | null;
+            return body ? sendJson(res, 200, saveIpv6(body, false)) : notFound();
+          }
+          if (path === "/ipv6/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveIpv6>[0] | null;
+            return sendJson(res, 200, saveIpv6(body ?? getIpv6(), true));
+          }
+          if (path === "/ipv6/reset" && method === "POST") {
+            return sendJson(res, 200, resetIpv6());
+          }
+          if (path === "/sqm" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveSqm>[0] | null;
+            return body ? sendJson(res, 200, saveSqm(body, false)) : notFound();
+          }
+          if (path === "/sqm/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveSqm>[0] | null;
+            return sendJson(res, 200, saveSqm(body ?? getSqm(), true));
+          }
+          if (path === "/sqm/reset" && method === "POST") {
+            return sendJson(res, 200, resetSqm());
+          }
+          if (path === "/diagnostics/run" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { tool?: string; target?: string } | null;
+            return sendJson(res, 200, runDiagnostic(body?.tool ?? "ping", body?.target ?? "1.1.1.1"));
+          }
+          if (path === "/tailscale" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveTailscale>[0] | null;
+            return body ? sendJson(res, 200, saveTailscale(body, false)) : notFound();
+          }
+          if (path === "/tailscale/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveTailscale>[0] | null;
+            return sendJson(res, 200, saveTailscale(body ?? getTailscale(), true));
+          }
+          if (path === "/tailscale/reset" && method === "POST") {
+            return sendJson(res, 200, resetTailscale());
+          }
+          if (path === "/containers/prune" && method === "POST") {
+            return sendJson(res, 200, pruneContainers());
+          }
+          const cm = /^\/containers\/([^/]+)\/(start|stop|restart)$/.exec(path);
+          if (cm && method === "POST") {
+            return sendJson(res, 200, actionContainer(cm[1] ?? "", (cm[2] ?? "restart") as "start" | "stop" | "restart"));
+          }
+          if (path === "/alerts/read-all" && method === "POST") {
+            return sendJson(res, 200, markAllAlertsRead());
+          }
+          const am = /^\/alerts\/([^/]+)$/.exec(path);
+          if (am && method === "DELETE") {
+            return sendJson(res, 200, dismissAlert(am[1] ?? ""));
+          }
+          if (path === "/system/settings" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveSystemSettings>[0] | null;
+            return body ? sendJson(res, 200, saveSystemSettings(body, false)) : notFound();
+          }
+          if (path === "/system/settings/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveSystemSettings>[0] | null;
+            return sendJson(res, 200, saveSystemSettings(body ?? getSystemSettings(), true));
+          }
+          if (path === "/system/settings/reset" && method === "POST") {
+            return sendJson(res, 200, resetSystemSettings());
+          }
+          if (path === "/system/admin" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveAdmin>[0] | null;
+            return body ? sendJson(res, 200, saveAdmin(body, false)) : notFound();
+          }
+          if (path === "/system/admin/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveAdmin>[0] | null;
+            return sendJson(res, 200, saveAdmin(body ?? getAdmin(), true));
+          }
+          if (path === "/system/admin/reset" && method === "POST") {
+            return sendJson(res, 200, resetAdmin());
+          }
+          if (path === "/system/language" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLanguageSettings>[0] | null;
+            return body ? sendJson(res, 200, saveLanguageSettings(body, false)) : notFound();
+          }
+          if (path === "/system/language/apply" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLanguageSettings>[0] | null;
+            return sendJson(res, 200, saveLanguageSettings(body ?? getLanguageSettings(), true));
+          }
+          if (path === "/system/language/reset" && method === "POST") {
+            return sendJson(res, 200, resetLanguageSettings());
+          }
+          if (path === "/system/startup" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveStartup>[0] | null;
+            return body ? sendJson(res, 200, saveStartup(body)) : notFound();
+          }
+          const sm = /^\/system\/startup\/([^/]+)\/(start|stop|restart)$/.exec(path);
+          if (sm && method === "POST") {
+            return sendJson(res, 200, actionService(sm[1] ?? "", (sm[2] ?? "restart") as "start" | "stop" | "restart"));
+          }
+          if (path === "/system/terminal" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveTerminal>[0] | null;
+            return body ? sendJson(res, 200, saveTerminal(body)) : notFound();
+          }
+          if (path === "/system/software/refresh" && method === "POST") {
+            return sendJson(res, 200, refreshSoftwareLists());
+          }
+          if (path === "/system/software/upgrade" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { name?: string } | null;
+            return sendJson(res, 200, upgradePackage(body?.name ?? "all"));
+          }
+          if (path === "/system/backup" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveBackup>[0] | null;
+            return body ? sendJson(res, 200, saveBackup(body)) : notFound();
+          }
+          if (path === "/system/backup/create" && method === "POST") {
+            return sendJson(res, 200, createBackupArchive());
+          }
+          if (path === "/fleet/machines" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof addFleetMachine>[0] | null;
+            return body ? sendJson(res, 200, addFleetMachine(body)) : notFound();
+          }
+          if (path === "/fleet/action" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof fleetAction>[0] | null;
+            return body ? sendJson(res, 200, fleetAction(body)) : notFound();
+          }
+          if (path === "/users" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof putUsers>[0] | null;
+            return body ? sendJson(res, 200, putUsers(body)) : notFound();
+          }
+          if (path === "/users/invite" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof inviteUser>[0] | null;
+            return body ? sendJson(res, 200, inviteUser(body)) : notFound();
+          }
+          if (path.startsWith("/users/item/") && method === "DELETE") {
+            const id = path.slice("/users/item/".length);
+            return sendJson(res, 200, deleteUser(id));
+          }
+          if (path === "/users/tokens" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof createApiToken>[0] | null;
+            return body ? sendJson(res, 200, createApiToken(body)) : notFound();
+          }
+          if (path.startsWith("/users/tokens/") && method === "DELETE") {
+            const id = path.slice("/users/tokens/".length);
+            return sendJson(res, 200, revokeApiToken(id));
+          }
+          if (path === "/plugins/toggle" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: string; enabled?: boolean } | null;
+            return body?.id ? sendJson(res, 200, togglePlugin(body.id, Boolean(body.enabled))) : notFound();
+          }
+          if (path === "/plugins/install" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: string } | null;
+            return body?.id ? sendJson(res, 200, installPlugin(body.id)) : notFound();
+          }
+          if (path === "/plugins/uninstall" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: string } | null;
+            return body?.id ? sendJson(res, 200, uninstallPlugin(body.id)) : notFound();
+          }
+          if (path === "/plugins/update-all" && method === "POST") {
+            return sendJson(res, 200, updateAllPlugins());
+          }
+          if (path === "/plugins/sources" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { url?: string } | null;
+            return body?.url ? sendJson(res, 200, addPluginSource(body.url)) : notFound();
+          }
+          if (path === "/audit/settings" && method === "PUT") {
+            const body = (await readJson(req).catch(() => null)) as Parameters<typeof putAuditSettings>[0] | null;
+            return body ? sendJson(res, 200, putAuditSettings(body)) : notFound();
+          }
+          if (path === "/audit/rollback" && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { snapshot_id?: number } | null;
+            return body?.snapshot_id ? sendJson(res, 200, rollbackAuditSnapshot(body.snapshot_id)) : notFound();
+          }
+          return notFound();
+        }
+        if (method !== "GET") return notFound();
+
+        if (path === "/stream/metrics") return metricsStream(req, res);
+        if (path === "/metrics/history") {
+          const pts = historyForRange(url.searchParams.get("range") ?? "");
+          return pts ? sendJson(res, 200, pts) : sendJson(res, 400, { code: "bad_range", message_key: "error.not_found" });
+        }
+
+        const routes: Record<string, () => unknown> = {
+          "/host": host,
+          "/overview": overview,
+          "/platform": () => platform,
+          "/backends": backends,
+          "/interfaces": interfaces,
+          "/logs": () => logs(url),
+          "/processes": processes,
+          "/lan": getLan,
+          "/firewall": getFirewall,
+          "/firewall/ruleset": getFirewallRuleset,
+          "/bandwidth": () => getBandwidth(url.searchParams.get("range") ?? "today", url.searchParams.get("wan") ?? "all"),
+          "/routes": getRoutes,
+          "/devices": getDevices,
+          "/wan": getWan,
+          "/wifi": getWifi,
+          "/guest": getGuest,
+          "/ipv6": getIpv6,
+          "/sqm": getSqm,
+          "/diagnostics": getDiagnostics,
+          "/tailscale": getTailscale,
+          "/containers": getContainers,
+          "/alerts": getAlerts,
+          "/system/settings": getSystemSettings,
+          "/system/admin": getAdmin,
+          "/system/language": getLanguageSettings,
+          "/system/startup": getStartup,
+          "/system/terminal": getTerminal,
+          "/system/software": getSoftware,
+          "/system/backup": getBackup,
+          "/fleet": getFleet,
+          "/users": getUsers,
+          "/plugins": getPlugins,
+          "/audit": getAudit,
+        };
+        const route = routes[path];
+        if (!route) return notFound();
+        if (failing.has(path.slice(1))) {
+          return sendJson(res, 503, { code: "agent_unavailable", message_key: "error.agent_unavailable" });
+        }
+        // Small delay so loading skeletons are exercised.
+        setTimeout(() => sendJson(res, 200, route()), 150 + Math.random() * 250);
+      };
+      server.config.logger.info(`  lanfold fake API: fixture ${fixture}`);
+    },
+  };
+}

@@ -1,0 +1,135 @@
+{
+  "os": {
+    "id": "alpine",
+    "id_like": [],
+    "version_id": "3.25.0",
+    "pretty_name": "Alpine Linux v3.25"
+  },
+  "arch": "x86_64",
+  "libc": "musl",
+  "init": {
+    "kind": "openrc"
+  },
+  "kernel": {
+    "release": "6.18.2-0-lts",
+    "modules": [
+      {
+        "name": "wireguard",
+        "state": "loaded"
+      },
+      {
+        "name": "sch_cake",
+        "state": "missing"
+      },
+      {
+        "name": "nf_tables",
+        "state": "available"
+      }
+    ]
+  },
+  "dbus": {
+    "status": "unavailable",
+    "reason": "no system bus in this environment"
+  },
+  "binaries": [
+    {
+      "name": "nft",
+      "path": "/usr/sbin/nft"
+    },
+    {
+      "name": "iptables",
+      "path": null
+    },
+    {
+      "name": "iptables-legacy",
+      "path": null
+    },
+    {
+      "name": "dnsmasq",
+      "path": "/usr/sbin/dnsmasq"
+    },
+    {
+      "name": "hostapd",
+      "path": null
+    },
+    {
+      "name": "wg",
+      "path": "/usr/bin/wg"
+    },
+    {
+      "name": "tailscale",
+      "path": null
+    },
+    {
+      "name": "cloudflared",
+      "path": null
+    },
+    {
+      "name": "docker",
+      "path": null
+    },
+    {
+      "name": "podman",
+      "path": null
+    },
+    {
+      "name": "apt",
+      "path": null
+    },
+    {
+      "name": "dnf",
+      "path": null
+    },
+    {
+      "name": "pacman",
+      "path": null
+    },
+    {
+      "name": "apk",
+      "path": "/sbin/apk"
+    },
+    {
+      "name": "netplan",
+      "path": null
+    },
+    {
+      "name": "ifup",
+      "path": "/usr/sbin/ifup"
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "eth0",
+      "kind": "ethernet",
+      "driver": "igc",
+      "wireless": false,
+      "operstate": "up"
+    },
+    {
+      "name": "eth1",
+      "kind": "ethernet",
+      "driver": "igc",
+      "wireless": false,
+      "operstate": "down"
+    },
+    {
+      "name": "lo",
+      "kind": "loopback",
+      "driver": null,
+      "wireless": false,
+      "operstate": "unknown"
+    },
+    {
+      "name": "wg0",
+      "kind": "wireguard",
+      "driver": null,
+      "wireless": false,
+      "operstate": "unknown"
+    }
+  ],
+  "board": {
+    "profile": "generic-x86",
+    "model": "NUC11TNHi5",
+    "vendor": "Intel(R) Client Systems"
+  }
+}

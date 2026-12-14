@@ -1,0 +1,143 @@
+{
+  "os": {
+    "id": "ubuntu",
+    "id_like": [
+      "debian"
+    ],
+    "version_id": "24.04",
+    "pretty_name": "Ubuntu 24.04.3 LTS"
+  },
+  "arch": "x86_64",
+  "libc": "glibc",
+  "init": {
+    "kind": "systemd"
+  },
+  "kernel": {
+    "release": "6.8.0-88-generic",
+    "modules": [
+      {
+        "name": "wireguard",
+        "state": "available"
+      },
+      {
+        "name": "sch_cake",
+        "state": "available"
+      },
+      {
+        "name": "nf_tables",
+        "state": "available"
+      }
+    ]
+  },
+  "dbus": {
+    "status": "available",
+    "services": [
+      {
+        "name": "org.freedesktop.NetworkManager",
+        "active": false
+      },
+      {
+        "name": "org.freedesktop.network1",
+        "active": true
+      },
+      {
+        "name": "org.freedesktop.resolve1",
+        "active": true
+      }
+    ]
+  },
+  "binaries": [
+    {
+      "name": "nft",
+      "path": "/usr/sbin/nft"
+    },
+    {
+      "name": "iptables",
+      "path": "/usr/sbin/iptables"
+    },
+    {
+      "name": "iptables-legacy",
+      "path": "/usr/sbin/iptables-legacy"
+    },
+    {
+      "name": "dnsmasq",
+      "path": null
+    },
+    {
+      "name": "hostapd",
+      "path": null
+    },
+    {
+      "name": "wg",
+      "path": null
+    },
+    {
+      "name": "tailscale",
+      "path": null
+    },
+    {
+      "name": "cloudflared",
+      "path": null
+    },
+    {
+      "name": "docker",
+      "path": null
+    },
+    {
+      "name": "podman",
+      "path": null
+    },
+    {
+      "name": "apt",
+      "path": "/usr/bin/apt"
+    },
+    {
+      "name": "dnf",
+      "path": null
+    },
+    {
+      "name": "pacman",
+      "path": null
+    },
+    {
+      "name": "apk",
+      "path": null
+    },
+    {
+      "name": "netplan",
+      "path": "/usr/sbin/netplan"
+    },
+    {
+      "name": "ifup",
+      "path": null
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "enp1s0",
+      "kind": "ethernet",
+      "driver": "virtio_net",
+      "wireless": false,
+      "operstate": "up"
+    },
+    {
+      "name": "enp2s0",
+      "kind": "ethernet",
+      "driver": "virtio_net",
+      "wireless": false,
+      "operstate": "down"
+    },
+    {
+      "name": "lo",
+      "kind": "loopback",
+      "driver": null,
+      "wireless": false,
+      "operstate": "unknown"
+    }
+  ],
+  "board": {
+    "profile": "virtual-machine",
+    "model": "Standard PC (Q35 + ICH9, 2009)",
+    "vendor": "QEMU"
+  }
+}
