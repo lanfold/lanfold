@@ -97,6 +97,36 @@ working beside it. The structured model (zones, traffic rules, port forwards, NA
 
 Only admins can change the firewall; everyone signed in can read it.
 
+## Starting at boot, and what survives a reboot
+
+The kernel's firewall does not survive a reboot, so the agent puts it back: on every start it first undoes an apply
+that was waiting for confirmation when the last run died, then **restores the configuration you confirmed** (never a
+pending edit, and with no confirmation window: nobody is there to press the button, and a timer would remove the
+firewall a minute and a half after every boot). The same snapshot, apply and health-check sequence as an apply
+protects it; if the confirmed configuration cannot be loaded (an interface that is gone, say) it is undone, the agent
+says so loudly in its log and in the audit log (`boot restore`), and the machine is left without the Lanfold table
+rather than half-loaded. That never locks anybody out, but check the log if the firewall matters to you.
+
+This only works if the agent's state is on a disk that survives the reboot: the default `/etc/lanfold/state` is, `/tmp`
+is not.
+
+`packaging/systemd/` has two units for starting both processes at boot (proper packages come with M6; these are what
+the Raspberry Pi test uses):
+
+```sh
+sudo install -m 0755 lanfold-agent lanfold-web /usr/local/bin/
+sudo groupadd --system lanfold
+sudo useradd --system --gid lanfold --home-dir /var/lib/lanfold-web --shell /usr/sbin/nologin lanfold
+sudo install -m 0644 packaging/systemd/lanfold-agent.service packaging/systemd/lanfold-web.service /etc/systemd/system/
+sudo mkdir -p /etc/lanfold && printf '[web]\nlisten = "0.0.0.0:8080"\n' | sudo tee /etc/lanfold/lanfold.toml
+sudo systemctl daemon-reload && sudo systemctl enable --now lanfold-agent lanfold-web
+printf '%s\n' "$PASSWORD" | sudo -u lanfold lanfold-web user add alice --role admin --users-file /var/lib/lanfold-web/users.toml
+```
+
+`--socket-group lanfold` makes the agent give its socket to that group (mode 0660), so the unprivileged web server can
+reach it and nobody else can. The units were checked with `systemd-analyze verify`; they have not been run under
+systemd by the tests, so look at `systemctl status` and `journalctl -u lanfold-agent` the first time.
+
 ## Testing the firewall
 
 These tests change the kernel's ruleset, so they run only in a throwaway network namespace and never on your own
@@ -107,7 +137,7 @@ network (CI uses `unshare --net`; locally use a privileged container with `--net
 | Rendering and the backend with a scripted `nft` | `cargo test -p lanfold-backend-nft` |
 | The apply engine against the real `nft` | `LANFOLD_TEST_NFT=1 real_nft` (`crates/lanfold-backend-nft/tests/real_nft.rs`) |
 | Real packets through the generated ruleset | `crates/lanfold-backend-nft/tests/packets.sh` |
-| web -> agent -> nft over HTTP, timeout rollback, crash recovery | `tests/e2e/firewall.sh` |
+| web -> agent -> nft over HTTP, timeout rollback, crash recovery, restore after a reboot | `tests/e2e/firewall.sh` |
 
 Security properties that are in place and tested (`crates/lanfold-web/tests/http.rs`):
 
@@ -122,16 +152,13 @@ Security properties that are in place and tested (`crates/lanfold-web/tests/http
 
 - **The firewall is the only thing that can be written**; networks, DHCP/DNS and Wi-Fi are still read-only.
 - Applying the firewall needs an agent running as root (nftables refuses anything else): as a normal user the page, saving
-  and the plan work, and an apply is refused with the system's reason before anything is changed. The socket is `0660`
-  and owned by whoever started the agent, so when you start the agent with `sudo` for a trial, give the web server's
-  user access to it (`sudo chown <web user> /run/lanfold/agent.sock`) until packaging sets up the `lanfold` group.
+  and the plan work, and an apply is refused with the system's reason before anything is changed. Start the agent with
+  `--socket-group <group>` so the web server's group can reach its socket.
 - **No HTTPS yet.** Do not expose the port beyond a network you trust; use `--secure-cookie` only behind a TLS proxy.
 - The default bind is loopback. The brief's "LAN + Tailscale only" default needs interface awareness and comes later.
 - Sessions, the login limiter and the last hour of metrics are in memory: a restart signs everyone out and empties the
   graphs. The 24 h / 7 d graph ranges show whatever the agent still holds. The audit log is a JSON-lines file for now;
   SQLite (users, sessions, audit, metrics) comes later.
-- The socket is mode `0660` but the agent does not `chown` it to a `lanfold` group yet: run both processes as the same
-  user until the packaging sets that up.
 - Roles: only `admin` may change the firewall. Reading is open to every signed-in user.
 - Logs, storage and service status come from `journalctl`, `df` and `systemctl`; on a machine without them those
   parts of the pages are empty.
