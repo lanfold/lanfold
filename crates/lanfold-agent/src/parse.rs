@@ -495,3 +495,34 @@ mod tests {
         assert_eq!(parse_disk_usage("nothing"), None);
     }
 }
+
+/// The gid of a group in `/etc/group` text, by name or as a plain number.
+pub fn parse_group(text: &str, group: &str) -> Option<u32> {
+    if let Ok(gid) = group.parse::<u32>() {
+        return Some(gid);
+    }
+    text.lines().find_map(|line| {
+        let mut f = line.split(':');
+        (f.next()? == group).then(|| f.nth(1)?.parse().ok())?
+    })
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::parse_group;
+
+    #[test]
+    fn finds_a_group_by_name_or_number() {
+        let text = "root:x:0:\nlanfold:x:996:armzi,www\nadm:x:4:syslog\n";
+        assert_eq!(parse_group(text, "lanfold"), Some(996));
+        assert_eq!(parse_group(text, "adm"), Some(4));
+        assert_eq!(
+            parse_group(text, "1234"),
+            Some(1234),
+            "a number is taken as the gid"
+        );
+        assert_eq!(parse_group(text, "nobody"), None);
+        assert_eq!(parse_group(text, "lanf"), None, "no prefix matches");
+        assert_eq!(parse_group("garbage\nbad:x:notanumber:\n", "bad"), None);
+    }
+}

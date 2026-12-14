@@ -1,0 +1,23 @@
+[Unit]
+Description=Lanfold agent (the privileged half of the panel)
+Documentation=https://github.com/lanfold/lanfold/blob/main/docs/running.md
+After=network.target
+
+[Service]
+Type=simple
+# Binds /run/lanfold/agent.sock for the group `lanfold`, keeps its state in
+# /etc/lanfold/state and its audit log in /var/lib/lanfold/audit.log, and puts the
+# confirmed firewall back on every start.
+ExecStart=/usr/local/bin/lanfold-agent --socket-group lanfold
+Restart=on-failure
+RestartSec=2
+RuntimeDirectory=lanfold
+StateDirectory=lanfold
+ConfigurationDirectory=lanfold
+# The agent has to reach /proc, nftables and the network tools, so the hardening is light.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -93,8 +93,20 @@ sleep 1
 [ "$(nft list table inet lanfold)" = "$CONFIRMED" ] && ok "restarting the agent rolled back to the last confirmed ruleset" || bad "recovery restored the confirmed ruleset"
 grep -q 'rolled back an unconfirmed apply' $S/agent.log && ok "the agent said so" || bad "recovery logged"
 
+echo "--- a reboot: the kernel forgets the ruleset, the confirmed one comes back at start"
+kill $AGENT_PID; wait $AGENT_PID 2>/dev/null; rm -f $S/agent.sock
+nft delete table inet lanfold
+check "the 'reboot' removed our table" sh -c '! nft list table inet lanfold'
+start_agent
+sleep 1
+[ "$(nft list table inet lanfold 2>/dev/null)" = "$CONFIRMED" ] && ok "the confirmed ruleset is back after the agent starts" || bad "boot restore"
+grep -q 'restored the confirmed firewall configuration' $S/agent.log && ok "the agent said so" || bad "boot restore logged"
+sleep 10
+check "and no timer removes it afterwards" has_table
+api $S/admin.jar $CSRF GET /firewall/config | body | jq -e '.waiting == null' >/dev/null && ok "nothing is waiting for confirmation after a boot restore" || bad "boot state"
+
 echo "--- audit trail"
-for want in '"action":"save firewall"' '"action":"apply"' '"action":"confirm"' '"action":"rollback"' '"action":"recover"'; do
+for want in '"action":"save firewall"' '"action":"apply"' '"action":"confirm"' '"action":"rollback"' '"action":"recover"' '"action":"boot restore"'; do
   grep -q "$want" $S/audit.log && ok "audit has $want" || bad "audit has $want"
 done
 grep -q '"actor":"admin1"' $S/audit.log && ok "audit names the web user" || bad "audit names the user"

@@ -22,6 +22,7 @@ mod run {
 
     struct Options {
         socket: PathBuf,
+        socket_group: Option<String>,
         state_dir: PathBuf,
         audit_log: PathBuf,
         confirm_window: Duration,
@@ -29,7 +30,7 @@ mod run {
 
     fn usage() {
         eprintln!(
-            "usage: lanfold-agent [--socket PATH] [--state-dir DIR] [--audit-log FILE] [--confirm-window SECONDS]\n\
+            "usage: lanfold-agent [--socket PATH] [--socket-group GROUP] [--state-dir DIR] [--audit-log FILE] [--confirm-window SECONDS]\n\
              defaults: {DEFAULT_SOCKET}, {DEFAULT_STATE_DIR}, {DEFAULT_AUDIT_LOG}, {DEFAULT_CONFIRM_WINDOW_S}"
         );
     }
@@ -37,6 +38,7 @@ mod run {
     fn parse() -> Option<Options> {
         let mut o = Options {
             socket: PathBuf::from(DEFAULT_SOCKET),
+            socket_group: None,
             state_dir: PathBuf::from(DEFAULT_STATE_DIR),
             audit_log: PathBuf::from(DEFAULT_AUDIT_LOG),
             confirm_window: Duration::from_secs(DEFAULT_CONFIRM_WINDOW_S),
@@ -46,6 +48,7 @@ mod run {
             let value = args.next()?;
             match a.as_str() {
                 "--socket" => o.socket = PathBuf::from(value),
+                "--socket-group" => o.socket_group = Some(value),
                 "--state-dir" => o.state_dir = PathBuf::from(value),
                 "--audit-log" => o.audit_log = PathBuf::from(value),
                 "--confirm-window" => {
@@ -113,6 +116,25 @@ mod run {
                     eprintln!("lanfold-agent: recovery failed, check the firewall by hand: {e}")
                 }
             }
+            // Then the configurations the user confirmed come back: the kernel's firewall does
+            // not survive a reboot. Only confirmed state, and no confirmation window.
+            match engine.restore_confirmed().await {
+                Ok(reports) => {
+                    for r in reports {
+                        match r.result {
+                            Ok(()) => eprintln!(
+                                "lanfold-agent: restored the confirmed {} configuration",
+                                r.category
+                            ),
+                            Err(e) => eprintln!(
+                                "lanfold-agent: WARNING: the confirmed {} configuration could not be restored and is NOT active: {e}",
+                                r.category
+                            ),
+                        }
+                    }
+                }
+                Err(e) => eprintln!("lanfold-agent: WARNING: could not restore confirmed configurations: {e}"),
+            }
             let listener = match server::bind(&opts.socket).await {
                 Ok(l) => l,
                 Err(e) => {
@@ -123,6 +145,16 @@ mod run {
                     return ExitCode::FAILURE;
                 }
             };
+            if let Some(group) = &opts.socket_group
+                && let Err(e) = server::set_group(&opts.socket, group)
+            {
+                eprintln!(
+                    "lanfold-agent: cannot give {} to group {group}: {e}",
+                    opts.socket.display()
+                );
+                let _ = std::fs::remove_file(&opts.socket);
+                return ExitCode::FAILURE;
+            }
             let agent = Agent::new().with_engine(engine.clone());
             agent.refresh_platform().await;
             agent.sample();

@@ -116,6 +116,13 @@ pub enum Tick {
     RolledBack(String),
 }
 
+/// How putting one category's confirmed configuration back at start-up went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub category: String,
+    pub result: Result<(), String>,
+}
+
 struct InFlight {
     id: String,
     deadline: Instant,
@@ -490,6 +497,67 @@ impl Engine {
                 Err(ApplyError::RollbackFailed(e))
             }
         }
+    }
+
+    /// Run at start-up, after [`Engine::recover`]: puts the configurations the
+    /// user already confirmed back on the system, because most of what Lanfold
+    /// controls (the kernel's firewall, for one) does not survive a reboot.
+    ///
+    /// Only confirmed state is restored, never a pending edit, and no
+    /// confirmation window opens: nobody is there to press the button, and a
+    /// timer would remove the firewall a minute and a half after every boot. It is
+    /// the same safe sequence as an apply otherwise: validate, snapshot, apply,
+    /// health-check, and undo on failure. A category that cannot be restored is
+    /// reported and left as it was (for the firewall that means no table), which
+    /// never locks anybody out; the report is for the agent to shout about.
+    pub async fn restore_confirmed(&self) -> Result<Vec<RestoreReport>, ApplyError> {
+        let _busy = self.try_busy().ok_or(ApplyError::Busy)?;
+        if lock(&self.inflight).is_some() {
+            return Err(ApplyError::Busy);
+        }
+        let mut reports = Vec::new();
+        for a in &self.appliers {
+            let category = a.category().to_owned();
+            let result = match self.store.current(a.category()) {
+                Ok(None) => continue,
+                Ok(Some(desired)) => self.restore_one(a.as_ref(), &desired).await,
+                Err(e) => Err(format!("cannot read the confirmed state: {e}")),
+            };
+            self.record(
+                "system",
+                "boot restore",
+                result.is_ok(),
+                match &result {
+                    Ok(()) => category.clone(),
+                    Err(e) => format!("{category}: {e}"),
+                },
+            );
+            reports.push(RestoreReport { category, result });
+        }
+        Ok(reports)
+    }
+
+    async fn restore_one(&self, a: &dyn Applier, desired: &Value) -> Result<(), String> {
+        a.validate(desired)?;
+        let snapshot = a
+            .snapshot()
+            .await
+            .map_err(|m| format!("cannot snapshot: {m}"))?;
+        let failure = match a.apply(desired).await {
+            Err(m) => Some(m),
+            Ok(()) => a
+                .health()
+                .await
+                .err()
+                .map(|m| format!("health check failed: {m}")),
+        };
+        let Some(why) = failure else {
+            return Ok(());
+        };
+        Err(match a.restore(&snapshot).await {
+            Ok(()) => format!("{why} (rolled back)"),
+            Err(e) => format!("{why}; rolling back failed too: {e}"),
+        })
     }
 
     // ───────────── internals ─────────────
@@ -1046,5 +1114,178 @@ mod tests {
             "{:?}",
             r.log.entries()
         );
+    }
+
+    // ───────────── restoring the confirmed state at start-up ─────────────
+
+    /// Confirms `config` through the engine, then "reboots": the system forgets it.
+    async fn confirmed_then_rebooted(r: &Rig, config: serde_json::Value) {
+        r.engine
+            .save_pending("a", "firewall", &config)
+            .expect("save");
+        let h = r.engine.apply("a", Instant::now()).await.expect("apply");
+        r.engine.confirm("a", &h.id).await.expect("confirm");
+        r.fw.reset_to(json!({"policy": "old"}));
+    }
+
+    #[tokio::test]
+    async fn confirmed_state_is_put_back_after_a_reboot() {
+        let r = rig("boot-restore");
+        confirmed_then_rebooted(&r, json!({"policy": "new"})).await;
+        assert_eq!(
+            r.fw.actual(),
+            json!({"policy": "old"}),
+            "the system forgot it"
+        );
+        r.log.clear();
+
+        let reports = r.engine.restore_confirmed().await.expect("restore");
+        assert_eq!(
+            reports,
+            [RestoreReport {
+                category: "firewall".into(),
+                result: Ok(())
+            }]
+        );
+        assert_eq!(r.fw.actual(), json!({"policy": "new"}));
+        assert_eq!(
+            r.log.entries(),
+            ["firewall:snapshot", "firewall:apply", "firewall:health"],
+            "the same safe sequence as an apply; the network category was never confirmed, so it is not touched"
+        );
+        // No window, nothing pending, nothing for a timer to undo.
+        assert!(r.engine.status(Instant::now()).is_none());
+        assert_eq!(
+            r.engine
+                .tick(Instant::now() + Duration::from_secs(1000))
+                .await,
+            Tick::Idle
+        );
+        assert_eq!(
+            r.fw.actual(),
+            json!({"policy": "new"}),
+            "no timer removes it again"
+        );
+        let last = r.audit.events().pop().expect("audit");
+        assert_eq!(
+            (last.actor.as_str(), last.action.as_str(), last.ok),
+            ("system", "boot restore", true)
+        );
+    }
+
+    #[tokio::test]
+    async fn only_confirmed_state_comes_back_never_a_pending_edit() {
+        let r = rig("boot-pending");
+        confirmed_then_rebooted(&r, json!({"policy": "confirmed"})).await;
+        r.engine
+            .save_pending("a", "firewall", &json!({"policy": "draft"}))
+            .expect("save");
+        r.engine.restore_confirmed().await.expect("restore");
+        assert_eq!(r.fw.actual(), json!({"policy": "confirmed"}));
+        assert_eq!(
+            r.engine.pending().expect("p")["firewall"],
+            json!({"policy": "draft"}),
+            "the draft stays a draft"
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_confirmed_means_nothing_to_do() {
+        let r = rig("boot-empty");
+        assert!(
+            r.engine
+                .restore_confirmed()
+                .await
+                .expect("restore")
+                .is_empty()
+        );
+        assert!(r.log.entries().is_empty());
+        assert_eq!(r.fw.actual(), json!({"input": "reject"}), "untouched");
+        assert!(r.audit.events().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_state_that_no_longer_loads_is_undone_and_reported() {
+        let r = rig("boot-fail");
+        confirmed_then_rebooted(&r, json!({"policy": "new"})).await;
+        r.fw.fail_apply("interface eth9 does not exist");
+        let reports = r.engine.restore_confirmed().await.expect("restore");
+        let err = reports[0].result.clone().expect_err("failed");
+        assert!(
+            err.contains("interface eth9") && err.contains("rolled back"),
+            "{err}"
+        );
+        assert_eq!(
+            r.fw.actual(),
+            json!({"policy": "old"}),
+            "left as it was, not half applied"
+        );
+        assert_eq!(r.audit.events().last().map(|e| e.ok), Some(false));
+        // The confirmed state is still on record for the next start.
+        assert_eq!(
+            r.engine.current("firewall").expect("c"),
+            Some(json!({"policy": "new"}))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unhealthy_result_at_boot_is_rolled_back_too() {
+        let r = rig("boot-health");
+        confirmed_then_rebooted(&r, json!({"policy": "new"})).await;
+        r.fw.fail_health("gateway unreachable");
+        let reports = r.engine.restore_confirmed().await.expect("restore");
+        let err = reports[0].result.clone().expect_err("failed");
+        assert!(
+            err.contains("health check failed") && err.contains("gateway unreachable"),
+            "{err}"
+        );
+        assert_eq!(r.fw.actual(), json!({"policy": "old"}));
+    }
+
+    #[tokio::test]
+    async fn a_failed_snapshot_or_a_failed_undo_is_reported_not_hidden() {
+        let r = rig("boot-snap");
+        confirmed_then_rebooted(&r, json!({"policy": "new"})).await;
+        r.fw.fail_snapshot("nft not found");
+        let e = r.engine.restore_confirmed().await.expect("restore")[0]
+            .result
+            .clone()
+            .expect_err("failed");
+        assert!(
+            e.contains("cannot snapshot") && e.contains("nft not found"),
+            "{e}"
+        );
+        assert_eq!(
+            r.fw.actual(),
+            json!({"policy": "old"}),
+            "nothing was applied without a snapshot"
+        );
+        r.fw.clear_failures();
+        r.fw.fail_apply("boom");
+        r.fw.fail_restore("cannot undo");
+        let e = r.engine.restore_confirmed().await.expect("restore")[0]
+            .result
+            .clone()
+            .expect_err("failed");
+        assert!(
+            e.contains("boom")
+                && e.contains("rolling back failed too")
+                && e.contains("cannot undo"),
+            "{e}"
+        );
+    }
+
+    #[tokio::test]
+    async fn it_refuses_to_run_while_an_apply_waits_for_confirmation() {
+        let r = rig("boot-busy");
+        confirmed_then_rebooted(&r, json!({"policy": "new"})).await;
+        r.engine
+            .save_pending("a", "firewall", &json!({"policy": "next"}))
+            .expect("save");
+        r.engine.apply("a", Instant::now()).await.expect("apply");
+        assert!(matches!(
+            r.engine.restore_confirmed().await,
+            Err(ApplyError::Busy)
+        ));
     }
 }

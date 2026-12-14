@@ -38,6 +38,20 @@ pub async fn bind(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Gives the socket to `group` (name or gid), keeping it at 0660: the web server
+/// runs as a member of that group and nobody else can talk to the agent.
+#[cfg(unix)]
+pub fn set_group(path: &Path, group: &str) -> io::Result<()> {
+    let text = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let gid = crate::parse::parse_group(&text, group).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no group {group:?} in /etc/group"),
+        )
+    })?;
+    std::os::unix::fs::chown(path, None, Some(gid))
+}
+
 /// Accepts connections until the future is dropped.
 pub async fn serve(listener: UnixListener, agent: Agent) {
     loop {

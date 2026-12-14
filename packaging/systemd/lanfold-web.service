@@ -1,0 +1,27 @@
+[Unit]
+Description=Lanfold web server
+Documentation=https://github.com/lanfold/lanfold/blob/main/docs/running.md
+After=lanfold-agent.service
+Wants=lanfold-agent.service
+
+[Service]
+Type=simple
+# Runs unprivileged as a member of the group that owns the agent socket.
+# Where it listens comes from [web] in /etc/lanfold/lanfold.toml (loopback by default).
+User=lanfold
+Group=lanfold
+ExecStart=/usr/local/bin/lanfold-web serve --users-file /var/lib/lanfold-web/users.toml
+Restart=on-failure
+RestartSec=2
+StateDirectory=lanfold-web
+StateDirectoryMode=0700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

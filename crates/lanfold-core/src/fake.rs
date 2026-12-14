@@ -17,6 +17,10 @@ impl Log {
         lock(&self.0).clone()
     }
 
+    pub fn clear(&self) {
+        lock(&self.0).clear();
+    }
+
     fn push(&self, entry: String) {
         lock(&self.0).push(entry);
     }
@@ -57,6 +61,11 @@ impl FakeApplier {
     /// What the "system" holds right now.
     pub fn actual(&self) -> Value {
         lock(&self.actual).clone()
+    }
+
+    /// Makes the "system" forget what was applied, as a reboot does.
+    pub fn reset_to(&self, state: Value) {
+        *lock(&self.actual) = state;
     }
 
     pub fn reject_validation(&self, why: &str) {

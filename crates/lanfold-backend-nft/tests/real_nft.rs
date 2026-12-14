@@ -281,5 +281,56 @@ async fn engine_drives_real_nftables_and_leaves_other_tables_alone() {
     assert!(ours().is_none(), "back to no table at all");
     assert_eq!(others(), others_before, "other tables survived everything");
 
+    // G. a reboot loses the kernel's ruleset; the confirmed configuration comes back by itself.
+    let g_dir = dir.join("boot");
+    let g = engine(&g_dir);
+    g.save_pending("test", "firewall", &config(true))
+        .expect("save");
+    let gh = g.apply("test", t0).await.expect("apply");
+    g.confirm("test", &gh.id).await.expect("confirm");
+    let confirmed = ours().expect("table");
+    let (ok, _, err) = nft(&["delete", "table", "inet", "lanfold"], None);
+    assert!(ok, "{err}"); // the "reboot"
+    assert!(ours().is_none());
+    let after_boot = engine(&g_dir);
+    let reports = after_boot.restore_confirmed().await.expect("restore");
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].result.is_ok(), "{reports:?}");
+    assert_eq!(
+        ours().expect("table is back"),
+        confirmed,
+        "the same ruleset the user confirmed"
+    );
+    assert!(
+        after_boot.status(t0).is_none(),
+        "no confirmation window after a boot restore"
+    );
+    assert_eq!(
+        after_boot.tick(t0 + Duration::from_secs(1000)).await,
+        Tick::Idle
+    );
+    assert_eq!(ours().expect("table"), confirmed, "and no timer removes it");
+    assert_eq!(
+        others(),
+        others_before,
+        "other tables untouched by the restore"
+    );
+
+    // H. a confirmed state nft refuses today (say the config was edited by hand) leaves no half-loaded table.
+    let (ok, _, err) = nft(&["delete", "table", "inet", "lanfold"], None);
+    assert!(ok, "{err}");
+    let h_dir = dir.join("boot-bad");
+    std::fs::create_dir_all(&h_dir).expect("mkdir");
+    let mut broken = config(false);
+    broken["custom"] = json!("add rule inet lanfold input this is not nft syntax\n");
+    StateStore::new(&h_dir)
+        .commit("firewall", &broken)
+        .expect("commit by hand");
+    let reports = engine(&h_dir).restore_confirmed().await.expect("restore");
+    let why = reports[0].result.clone().expect_err("refused");
+    assert!(why.contains("nft rejected the ruleset"), "{why}");
+    assert!(ours().is_none(), "nothing half-loaded");
+    assert_eq!(others(), others_before);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
