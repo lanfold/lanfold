@@ -200,6 +200,7 @@ lanfold/
 - `/etc/lanfold/lanfold.toml` — ตั้งค่าของ Lanfold เอง (port, bind, backend override, ภาษาเริ่มต้น)
 - `/etc/lanfold/state/*.toml` — desired state แยกตามหมวด (network, firewall, dhcp, wifi, ...) · versioned
 - `/var/lib/lanfold/lanfold.db` — SQLite: users, sessions, audit log, metrics rollup, device inventory
+  - ตอนนี้ (M2) ยังไม่มี SQLite: ผู้ใช้อยู่ใน `/var/lib/lanfold/users.toml` (perm 0600, argon2id), session และ metrics 1 ชั่วโมงอยู่ในหน่วยความจำ · ย้ายเข้า SQLite พร้อม audit log เพราะ `rusqlite` (bundled) ต้องใช้ C compiler ซึ่งขัดกับการ cross-compile ด้วย `rust-lld`
 - `/var/lib/lanfold/snapshots/` — snapshot ก่อน apply ทุกครั้ง (ใช้ rollback + Backup)
 - `/run/lanfold/` — socket, lock, apply handle
 - ทุก path ต้อง configurable (บาง distro ใช้ path ต่างกัน, Alpine ไม่มี `/run` แบบเดียวกันในบางกรณี)
@@ -320,7 +321,7 @@ lf plugin source add <url> | list | remove <url> | trust <key>
 - Plugin ไม่ต้องเขียนด้วย Rust ก็ได้ (protocol เป็น JSON-RPC) แต่ official ใช้ Rust
 
 ## 10. API
-- REST + JSON ใต้ `/api/v1` · realtime ที่ `/api/v1/ws`
+- REST + JSON ใต้ `/api/v1` · realtime เป็น **SSE** ที่ `/api/v1/stream/metrics` (ข้อมูลทางเดียว frontend ใช้ `EventSource` อยู่แล้ว · ตัดสินใจ 2026-12-14 แทน WebSocket) · ถ้าต้องการสื่อสารสองทาง (เช่น Terminal) ค่อยเพิ่ม `/api/v1/ws`
 - Types ใน `lanfold-proto` → generate OpenAPI → generate TS client ให้ `web/` (`openapi-typescript`)
 - Error format เดียวกันทั้งระบบ: `{ code, message_key, params, detail? }` (message แปลที่ frontend ผ่าน i18n key)
 - ทุก endpoint ที่เปลี่ยนระบบคืน `pending_change_id` ไม่ใช่ apply ทันที
@@ -419,7 +420,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 **M1 — Platform detection (read-only)**
 - `lanfold-platform` ตรวจทุกอย่างในข้อ 4.1 · `lf detect` พิมพ์ผล (table + `--json`) · test ใน distro matrix
 
-**M2 — Agent + web skeleton (read-only)**
+**M2 — Agent + web skeleton (read-only)** · ทำแล้ว (2026-12-14): agent socket, auth (argon2id, session, CSRF, lockout), Login/Overview/Backends/Interfaces/System log/Processes/Realtime graphs ใช้งานจริงบน Raspberry Pi 3 · ยังไม่ทำ: HTTPS, bind ตาม LAN/Tailscale อัตโนมัติ, SQLite, RBAC ต่อหน้า, Tailscale sign-in, metrics เกิน 1 ชั่วโมง — ดู `docs/running.md`
 - agent socket + auth + หน้า Login, Overview, Backends, Interfaces (อ่านอย่างเดียว), System log, Processes · realtime graph
 
 **M3 — Network write path**

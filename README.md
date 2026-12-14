@@ -2,8 +2,9 @@
 
 **A LuCI-style web control panel for Linux machines that act as a router, gateway or container host, on the distro you already run.**
 
-> **Status: early development (M0).** Nothing here configures your system yet.
-> Today Lanfold can only *detect* what a machine runs (`lanfold detect`).
+> **Status: early development (M2).** Nothing here configures your system yet.
+> Lanfold can *detect* what a machine runs (`lanfold detect`) and show it in a read-only web panel
+> (overview, graphs, logs, processes, interfaces, backends; see [docs/running.md](docs/running.md)).
 > APIs, file formats and the CLI will change without notice.
 
 ## What it is
@@ -78,9 +79,9 @@ D-Bus services
 
 ## Roadmap
 
-- **M0, scaffold** (now): workspace, CI on Linux/macOS/Windows, fake mode, `lanfold detect`
-- **M1, platform detection**: full read-only detection, tested across a distro matrix
-- **M2, agent and web skeleton**: login, overview, backends, interfaces, logs (read-only)
+- **M0, scaffold** (done): workspace, CI on Linux, fake mode, `lanfold detect`
+- **M1, platform detection** (done): full read-only detection, tested across a distro matrix
+- **M2, agent and web skeleton** (done): login, overview, backends, interfaces, logs, processes, realtime graphs (read-only)
 - **M3, network write path**: NetworkManager and systemd-networkd, apply/rollback engine, DHCP/DNS, nftables
 - **M4, breadth**: netplan, ifupdown, iptables, hostapd, Multi-WAN, VLANs, IPv6, SQM, containers, backups
 - **M5, plugins and fleet**: signed `.lfp` plugins, catalog, users and roles, multi-machine fleet
