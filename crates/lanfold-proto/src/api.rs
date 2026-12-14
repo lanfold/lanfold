@@ -58,11 +58,46 @@ pub enum Role {
     Viewer,
 }
 
+/// What a signed-in user may do. The server enforces these; the Users page shows
+/// the same table, so what you read there is what is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// See every page.
+    View,
+    /// Save, apply, confirm and roll back firewall changes.
+    FirewallWrite,
+    /// Add, change and remove users.
+    UsersManage,
+}
+
+impl Permission {
+    pub const ALL: [Self; 3] = [Self::View, Self::FirewallWrite, Self::UsersManage];
+}
+
+impl Role {
+    pub const ALL: [Self; 3] = [Self::Admin, Self::Operator, Self::Viewer];
+
+    /// Operators can see everything and nothing more yet: they gain the network
+    /// pages' write permissions as those become writable (firewall and users stay
+    /// with admins).
+    pub fn permissions(self) -> &'static [Permission] {
+        match self {
+            Self::Admin => &Permission::ALL,
+            Self::Operator | Self::Viewer => &[Permission::View],
+        }
+    }
+
+    pub fn allows(self, p: Permission) -> bool {
+        self.permissions().contains(&p)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoginVia {
+    /// Identity providers (a Tailscale plugin, say) will add variants.
     Password,
-    Tailscale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,15 +114,9 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TailscaleLogin {
-    pub login: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoginOptions {
     pub host: String,
     pub address: String,
-    pub tailscale: Option<TailscaleLogin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -351,4 +380,90 @@ pub struct ApplyHandle {
 pub struct PlanEntry {
     pub category: String,
     pub lines: Vec<String>,
+}
+
+// ───────────────────────── users and roles ─────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserSummary {
+    pub name: String,
+    pub role: Role,
+    /// RFC 3339, UTC; `None` if the user never signed in.
+    pub last_login: Option<String>,
+    /// The caller's own account.
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolePermissions {
+    pub role: Role,
+    pub permissions: Vec<Permission>,
+}
+
+/// `GET /api/v1/users`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsersView {
+    pub users: Vec<UserSummary>,
+    pub roles: Vec<RolePermissions>,
+}
+
+/// `POST /api/v1/users`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewUser {
+    pub name: String,
+    pub role: Role,
+    pub password: String,
+}
+
+/// `PUT /api/v1/users/{name}`: whatever is present is changed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UserChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+}
+
+/// `PUT /api/v1/session/password`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordChange {
+    pub current: String,
+    pub new: String,
+}
+
+/// A note for the audit log, sent by the web server for what happens in it
+/// (sign-ins, user changes). The agent owns the log file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuditNote {
+    pub actor: String,
+    pub action: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn only_admins_manage_users_and_the_firewall() {
+        for p in Permission::ALL {
+            assert!(Role::Admin.allows(p), "{p:?}");
+        }
+        for r in [Role::Operator, Role::Viewer] {
+            assert!(r.allows(Permission::View));
+            assert!(!r.allows(Permission::FirewallWrite));
+            assert!(!r.allows(Permission::UsersManage));
+        }
+    }
+
+    #[test]
+    fn every_role_can_view_and_the_table_is_complete() {
+        assert!(Role::ALL.iter().all(|r| r.allows(Permission::View)));
+        assert_eq!(Role::ALL.len(), 3);
+        assert_eq!(
+            serde_json::to_string(&Permission::FirewallWrite).expect("json"),
+            "\"firewall_write\""
+        );
+    }
 }

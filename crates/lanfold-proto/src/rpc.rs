@@ -61,6 +61,8 @@ pub mod method {
     /// Params: [`super::FirewallOp`]. The only methods that change the system
     /// are the ones behind this name, and they go through the apply engine.
     pub const FIREWALL: &str = "firewall";
+    /// Params: [`crate::api::AuditNote`]. Appends one entry to the audit log.
+    pub const AUDIT: &str = "audit";
 }
 
 /// Parameters of [`method::LOGS`].
