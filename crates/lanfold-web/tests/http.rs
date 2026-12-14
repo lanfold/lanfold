@@ -25,6 +25,20 @@ struct FakeAgent {
 }
 
 impl FakeAgent {
+    /// The audit notes the server sent, as (actor, action, ok, detail).
+    fn audit_notes(&self) -> Vec<(String, String, bool, String)> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|(m, _)| m == "audit")
+            .map(|(_, p)| {
+                let s = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
+                (s("actor"), s("action"), p["ok"] == true, s("detail"))
+            })
+            .collect()
+    }
+
     fn firewall_calls(&self) -> Vec<Value> {
         self.calls
             .lock()
@@ -99,6 +113,7 @@ fn harness(name: &str) -> Harness {
         name: name.into(),
         role,
         password_hash: hash_password("correct horse").expect("hash"),
+        last_login_ms: None,
     };
     let users = UsersFile {
         users: vec![
@@ -161,13 +176,17 @@ async fn login(app: &Router) -> (String, String) {
 }
 
 async fn login_as(app: &Router, user: &str) -> (String, String) {
+    login_as_with(app, user, "correct horse").await
+}
+
+async fn login_as_with(app: &Router, user: &str, password: &str) -> (String, String) {
     let res = send(
         app,
         Method::POST,
         "/api/v1/session",
         None,
         None,
-        Some(json!({ "username": user, "password": "correct horse" })),
+        Some(json!({ "username": user, "password": password })),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -938,4 +957,628 @@ async fn engine_errors_become_http_statuses_with_translatable_keys() {
     )
     .await;
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+// ───────────────────────── users and roles ─────────────────────────
+
+fn users_toml(h: &Harness) -> std::path::PathBuf {
+    h.dir.join("users.toml")
+}
+
+async fn get_users(h: &Harness, cookie: &str) -> Response<Body> {
+    send(
+        &h.app,
+        Method::GET,
+        "/api/v1/users",
+        Some(cookie),
+        None,
+        None,
+    )
+    .await
+}
+
+async fn wait_for_audit(h: &Harness, action: &str) -> (String, String, bool, String) {
+    for _ in 0..100 {
+        if let Some(n) = h.agent.audit_notes().into_iter().find(|n| n.1 == action) {
+            return n;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no audit note {action:?}: {:?}", h.agent.audit_notes());
+}
+
+#[tokio::test]
+async fn only_administrators_manage_users() {
+    let h = harness("users-roles");
+    assert_eq!(
+        send(&h.app, Method::GET, "/api/v1/users", None, None, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for who in ["operator", "viewer"] {
+        let (cookie, csrf) = login_as(&h.app, who).await;
+        assert_eq!(
+            get_users(&h, &cookie).await.status(),
+            StatusCode::FORBIDDEN,
+            "{who} lists"
+        );
+        for (m, uri, body) in [
+            (
+                Method::POST,
+                "/api/v1/users",
+                json!({ "name": "x", "role": "viewer", "password": "long-enough" }),
+            ),
+            (
+                Method::PUT,
+                "/api/v1/users/viewer",
+                json!({ "role": "admin" }),
+            ),
+            (Method::DELETE, "/api/v1/users/viewer", json!({})),
+        ] {
+            let res = send(
+                &h.app,
+                m.clone(),
+                uri,
+                Some(&cookie),
+                Some(&csrf),
+                Some(body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{who} {m} {uri}");
+        }
+    }
+    // Nothing changed, and nothing was recorded as done.
+    assert_eq!(
+        UsersFile::load(&users_toml(&h)).expect("load").users.len(),
+        4
+    );
+    assert!(
+        h.agent
+            .audit_notes()
+            .iter()
+            .all(|n| !n.1.starts_with("user ")),
+        "{:?}",
+        h.agent.audit_notes()
+    );
+}
+
+#[tokio::test]
+async fn the_users_page_data_has_the_role_table_the_server_enforces() {
+    let h = harness("users-list");
+    let (cookie, _) = login(&h.app).await;
+    let b = json_body(get_users(&h, &cookie).await).await;
+    let names: Vec<&str> = b["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .filter_map(|u| u["name"].as_str())
+        .collect();
+    assert_eq!(names, ["armzi", "operator", "viewer", "busy-user"]);
+    let me = b["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|u| u["is_self"] == true)
+        .expect("self");
+    assert_eq!(me["name"], "armzi");
+    assert!(me["last_login"].as_str().is_some() || me["last_login"].is_null());
+    // The roles table is the one the permission checks use.
+    let roles = b["roles"].as_array().expect("roles");
+    let perms = |r: &str| -> Vec<String> {
+        roles.iter().find(|x| x["role"] == r).expect("role")["permissions"]
+            .as_array()
+            .expect("perms")
+            .iter()
+            .map(|p| p.as_str().expect("str").to_owned())
+            .collect()
+    };
+    assert_eq!(perms("admin"), ["view", "firewall_write", "users_manage"]);
+    assert_eq!(perms("operator"), ["view"]);
+    assert_eq!(perms("viewer"), ["view"]);
+    // No password hashes ever leave the server.
+    assert!(
+        !b.to_string().contains("argon2") && !b.to_string().contains("password"),
+        "{b}"
+    );
+}
+
+#[tokio::test]
+async fn sign_ins_are_remembered_and_audited() {
+    let h = harness("users-login");
+    login_as(&h.app, "operator").await;
+    let note = wait_for_audit(&h, "login").await;
+    assert_eq!((note.0.as_str(), note.2), ("operator", true));
+    let (cookie, _) = login(&h.app).await;
+    let b = json_body(get_users(&h, &cookie).await).await;
+    for _ in 0..50 {
+        let b = json_body(get_users(&h, &cookie).await).await;
+        if b["users"][1]["last_login"].is_string() {
+            let ts = b["users"][1]["last_login"].as_str().expect("ts");
+            assert!(ts.ends_with('Z') && ts.len() == 20, "{ts}");
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("last login was never recorded: {b}");
+}
+
+#[tokio::test]
+async fn failed_sign_ins_are_audited_only_for_real_users() {
+    let h = harness("users-failed");
+    for name in ["ghost", "nobody", "x"] {
+        send(
+            &h.app,
+            Method::POST,
+            "/api/v1/session",
+            None,
+            None,
+            Some(json!({ "username": name, "password": "wrong-password" })),
+        )
+        .await;
+    }
+    send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "viewer", "password": "wrong-password" })),
+    )
+    .await;
+    let note = wait_for_audit(&h, "login failed").await;
+    assert_eq!((note.0.as_str(), note.2), ("viewer", false));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let failed: Vec<_> = h
+        .agent
+        .audit_notes()
+        .into_iter()
+        .filter(|n| n.1.starts_with("login"))
+        .collect();
+    assert_eq!(
+        failed.len(),
+        1,
+        "made-up names must not fill the log: {failed:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_adds_users_who_can_then_sign_in() {
+    let h = harness("users-create");
+    let (cookie, csrf) = login(&h.app).await;
+    let new =
+        |name: &str, role: &str, pw: &str| json!({ "name": name, "role": role, "password": pw });
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/users",
+        Some(&cookie),
+        Some(&csrf),
+        Some(new("alice", "operator", "alice-password")),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let b = json_body(res).await;
+    assert!(
+        b["users"]
+            .as_array()
+            .expect("users")
+            .iter()
+            .any(|u| u["name"] == "alice" && u["role"] == "operator")
+    );
+    let note = wait_for_audit(&h, "user add").await;
+    assert_eq!(
+        (note.0.as_str(), note.2, note.3.as_str()),
+        ("armzi", true, "alice (Operator)")
+    );
+
+    let (c2, _) = login_as_with(&h.app, "alice", "alice-password").await;
+    assert_eq!(
+        send(
+            &h.app,
+            Method::GET,
+            "/api/v1/session",
+            Some(&c2),
+            None,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    for (body, status, key) in [
+        (
+            new("alice", "viewer", "another-password"),
+            StatusCode::CONFLICT,
+            "error.user_exists",
+        ),
+        (
+            new("bad name", "viewer", "another-password"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "error.invalid_username",
+        ),
+        (
+            new("../etc", "viewer", "another-password"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "error.invalid_username",
+        ),
+        (
+            new("bob", "viewer", "short"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "error.weak_password",
+        ),
+    ] {
+        let res = send(
+            &h.app,
+            Method::POST,
+            "/api/v1/users",
+            Some(&cookie),
+            Some(&csrf),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(res.status(), status, "{body}");
+        assert_eq!(json_body(res).await["message_key"], key, "{body}");
+    }
+    assert_eq!(
+        UsersFile::load(&users_toml(&h)).expect("load").users.len(),
+        5,
+        "only alice was added"
+    );
+}
+
+#[tokio::test]
+async fn changing_a_role_takes_effect_on_the_open_session_at_once() {
+    let h = harness("users-role");
+    let (admin, csrf) = login(&h.app).await;
+    let (viewer, _) = login_as(&h.app, "viewer").await;
+    assert_eq!(get_users(&h, &viewer).await.status(), StatusCode::FORBIDDEN);
+
+    // Promote the viewer: the session they already have is an administrator's now.
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/viewer",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "role": "admin" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // (The server signs a changed user out; they sign in again as what they now are.)
+    assert_eq!(
+        send(
+            &h.app,
+            Method::GET,
+            "/api/v1/session",
+            Some(&viewer),
+            None,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (viewer2, _) = login_as(&h.app, "viewer").await;
+    assert_eq!(
+        get_users(&h, &viewer2).await.status(),
+        StatusCode::OK,
+        "now an administrator"
+    );
+    let note = wait_for_audit(&h, "user change").await;
+    assert_eq!(
+        (note.0.as_str(), note.3.as_str()),
+        ("armzi", "viewer: role Admin")
+    );
+
+    // Demote them again and the old session loses the rights immediately.
+    send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/viewer",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "role": "viewer" })),
+    )
+    .await;
+    assert_eq!(
+        get_users(&h, &viewer2).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn the_last_administrator_stays() {
+    let h = harness("users-last");
+    let (admin, csrf) = login(&h.app).await;
+    // Two administrators (armzi, busy-user): one may go.
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/busy-user",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "role": "viewer" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // Now armzi is the only one.
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/armzi",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "role": "viewer" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(res).await["message_key"], "error.last_admin");
+    let note = h
+        .agent
+        .audit_notes()
+        .into_iter()
+        .rfind(|n| n.1 == "user change")
+        .expect("note");
+    assert!(!note.2, "the refused change is audited as not ok: {note:?}");
+    // Still an administrator, still signed in.
+    assert_eq!(get_users(&h, &admin).await.status(), StatusCode::OK);
+    // And nobody removes their own account.
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/users/armzi",
+        Some(&admin),
+        Some(&csrf),
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(res).await["message_key"], "error.self_delete");
+}
+
+#[tokio::test]
+async fn removing_a_user_signs_them_out_and_keeps_the_others() {
+    let h = harness("users-remove");
+    let (admin, csrf) = login(&h.app).await;
+    let (op, _) = login_as(&h.app, "operator").await;
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/users/operator",
+        Some(&admin),
+        Some(&csrf),
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        send(&h.app, Method::GET, "/api/v1/host", Some(&op), None, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "operator", "password": "correct horse" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(
+            &h.app,
+            Method::DELETE,
+            "/api/v1/users/operator",
+            Some(&admin),
+            Some(&csrf),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        UsersFile::load(&users_toml(&h))
+            .expect("load")
+            .users
+            .iter()
+            .any(|u| u.name == "viewer")
+    );
+    assert_eq!(wait_for_audit(&h, "user remove").await.3, "operator");
+}
+
+#[tokio::test]
+async fn an_administrator_resets_a_password_and_the_user_is_signed_out() {
+    let h = harness("users-reset");
+    let (admin, csrf) = login(&h.app).await;
+    let (viewer, _) = login_as(&h.app, "viewer").await;
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/viewer",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "password": "brand-new-pass" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        send(
+            &h.app,
+            Method::GET,
+            "/api/v1/session",
+            Some(&viewer),
+            None,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let old = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "viewer", "password": "correct horse" })),
+    )
+    .await;
+    assert_eq!(old.status(), StatusCode::UNAUTHORIZED);
+    login_as_with(&h.app, "viewer", "brand-new-pass").await;
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/viewer",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "password": "short" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/viewer",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "nothing to change"
+    );
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/users/ghost",
+        Some(&admin),
+        Some(&csrf),
+        Some(json!({ "role": "viewer" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn everyone_can_change_their_own_password_if_they_know_the_current_one() {
+    let h = harness("users-own");
+    let (a, csrf) = login_as(&h.app, "operator").await;
+    let (other, _) = login_as(&h.app, "operator").await; // a second session of the same user
+    let put = |body: Value| {
+        let (app, a, csrf) = (h.app.clone(), a.clone(), csrf.clone());
+        async move {
+            send(
+                &app,
+                Method::PUT,
+                "/api/v1/session/password",
+                Some(&a),
+                Some(&csrf),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let res = put(json!({ "current": "correct horse", "new": "my-new-password" })).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    // The session that made the change stays; the other one is signed out.
+    assert_eq!(
+        send(&h.app, Method::GET, "/api/v1/session", Some(&a), None, None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            &h.app,
+            Method::GET,
+            "/api/v1/session",
+            Some(&other),
+            None,
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    login_as_with(&h.app, "operator", "my-new-password").await;
+    assert_eq!(wait_for_audit(&h, "password change").await.0, "operator");
+
+    // A short new password, then wrong current passwords: refused, counted, and eventually locked.
+    let res = put(json!({ "current": "my-new-password", "new": "short" })).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    for _ in 0..5 {
+        let res = put(json!({ "current": "not it", "new": "another-password" })).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(json_body(res).await["message_key"], "error.wrong_password");
+    }
+    let res = put(json!({ "current": "my-new-password", "new": "another-password" })).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "a hijacked session cannot guess forever"
+    );
+}
+
+#[tokio::test]
+async fn users_changes_need_the_csrf_token() {
+    let h = harness("users-csrf");
+    let (admin, _csrf) = login(&h.app).await;
+    for (m, uri) in [
+        (Method::POST, "/api/v1/users"),
+        (Method::PUT, "/api/v1/users/viewer"),
+        (Method::DELETE, "/api/v1/users/viewer"),
+        (Method::PUT, "/api/v1/session/password"),
+    ] {
+        let res = send(
+            &h.app,
+            m.clone(),
+            uri,
+            Some(&admin),
+            None,
+            Some(json!({ "role": "admin" })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{m} {uri}");
+        assert_eq!(json_body(res).await["code"], "csrf");
+    }
+    assert_eq!(
+        UsersFile::load(&users_toml(&h)).expect("load").users.len(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn an_edit_made_outside_the_server_reaches_open_sessions() {
+    let h = harness("users-outside");
+    let (viewer, _) = login_as(&h.app, "viewer").await;
+    let (op, _) = login_as(&h.app, "operator").await;
+    assert_eq!(get_users(&h, &viewer).await.status(), StatusCode::FORBIDDEN);
+
+    // `lanfold-web user add` (or an editor) changes the file while the server runs.
+    let mut f = UsersFile::load(&users_toml(&h)).expect("load");
+    f.set_role("viewer", lanfold_proto::api::Role::Admin)
+        .expect("promote");
+    f.users.retain(|u| u.name != "operator");
+    f.save(&users_toml(&h)).expect("save");
+
+    assert_eq!(
+        get_users(&h, &viewer).await.status(),
+        StatusCode::OK,
+        "promoted without signing in again"
+    );
+    assert_eq!(
+        send(&h.app, Method::GET, "/api/v1/host", Some(&op), None, None)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED,
+        "removed users are signed out"
+    );
 }

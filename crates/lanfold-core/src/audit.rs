@@ -17,7 +17,7 @@ pub struct AuditEvent {
     pub detail: String,
 }
 
-pub trait Audit: Send + Sync {
+pub trait Audit: Send + Sync + std::fmt::Debug {
     fn record(&self, event: AuditEvent);
 }
 

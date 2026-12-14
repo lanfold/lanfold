@@ -42,6 +42,7 @@ async fn rig(name: &str, with_engine: bool) -> Rig {
     let audit = Arc::new(MemAudit::default());
     let mut agent = Agent::new();
     if with_engine {
+        agent = agent.with_audit(audit.clone());
         agent = agent.with_engine(Arc::new(Engine::new(
             vec![fake.clone()],
             StateStore::new(dir.join("state")),
@@ -228,4 +229,58 @@ async fn an_agent_without_a_backend_says_so() {
         code(&call(&r, json!({"op": "apply", "actor": "a"})).await),
         "firewall_unavailable"
     );
+}
+
+async fn call_method(r: &Rig, method: &str, params: Value) -> Value {
+    let stream = UnixStream::connect(&r.path).await.expect("connect");
+    let (rd, mut w) = stream.into_split();
+    let req = json!({ "id": 1, "method": method, "params": params });
+    w.write_all(format!("{req}\n").as_bytes())
+        .await
+        .expect("write");
+    let mut reply = String::new();
+    BufReader::new(rd)
+        .read_line(&mut reply)
+        .await
+        .expect("read");
+    serde_json::from_str(&reply).expect("json")
+}
+
+#[tokio::test]
+async fn audit_notes_from_the_web_server_land_in_the_log_one_line_each() {
+    let r = rig("audit-note", true).await;
+    let note =
+        json!({ "actor": "armzi", "action": "user add", "ok": true, "detail": "alice (Operator)" });
+    assert_eq!(
+        call_method(&r, "audit", note).await["result"],
+        json!({ "ok": true })
+    );
+    let events = r.audit.events();
+    let e = events.last().expect("recorded");
+    assert_eq!(
+        (e.actor.as_str(), e.action.as_str(), e.ok, e.detail.as_str()),
+        ("armzi", "user add", true, "alice (Operator)")
+    );
+    assert!(e.ts_ms > 0);
+
+    // Text from outside cannot break the one-entry-per-line format or grow without bound.
+    let nasty = json!({ "actor": "x\ny", "action": "login\r", "ok": false, "detail": "line1\nline2\t".to_owned() + &"z".repeat(2000) });
+    call_method(&r, "audit", nasty).await;
+    let e = r.audit.events().pop().expect("recorded");
+    assert!(
+        ![&e.actor, &e.action, &e.detail]
+            .iter()
+            .any(|s| s.contains(['\n', '\r', '\t'])),
+        "{e:?}"
+    );
+    assert!(e.detail.chars().count() <= 512);
+    assert_eq!(e.actor, "x?y");
+
+    // A malformed note is refused and records nothing.
+    let before = r.audit.events().len();
+    assert_eq!(
+        call_method(&r, "audit", json!({ "actor": "a" })).await["error"]["code"],
+        "bad_params"
+    );
+    assert_eq!(r.audit.events().len(), before);
 }

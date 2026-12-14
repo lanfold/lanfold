@@ -104,7 +104,7 @@ mod run {
                 );
                 return ExitCode::FAILURE;
             }
-            let engine = Arc::new(engine(&opts, audit));
+            let engine = Arc::new(engine(&opts, audit.clone()));
             // An apply that was waiting for confirmation when the last agent died
             // (crash, reboot) is undone before anything else happens.
             match engine.recover().await {
@@ -155,7 +155,9 @@ mod run {
                 let _ = std::fs::remove_file(&opts.socket);
                 return ExitCode::FAILURE;
             }
-            let agent = Agent::new().with_engine(engine.clone());
+            let agent = Agent::new()
+                .with_engine(engine.clone())
+                .with_audit(audit.clone());
             agent.refresh_platform().await;
             agent.sample();
             eprintln!(

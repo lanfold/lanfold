@@ -101,3 +101,40 @@ impl Agent {
         }
     }
 }
+
+/// Text from the web server goes into a log file: bound it and keep control
+/// characters (newlines above all) out, so one note is always one log line.
+fn tidy(text: &str, max: usize) -> String {
+    text.chars()
+        .take(max)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+impl Agent {
+    /// Appends a note from the web server to the audit log (if there is one).
+    pub(crate) fn audit_note(&self, note: lanfold_proto::api::AuditNote) {
+        let Some(audit) = &self.audit else { return };
+        audit.record(lanfold_core::audit::AuditEvent {
+            ts_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
+            actor: tidy(&note.actor, 64),
+            action: tidy(&note.action, 64),
+            ok: note.ok,
+            detail: tidy(&note.detail, 512),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tidy;
+
+    #[test]
+    fn notes_cannot_break_the_log_format() {
+        assert_eq!(tidy("a\nb\r\tc\0d", 64), "a?b??c?d");
+        assert_eq!(tidy(&"x".repeat(1000), 10).len(), 10);
+        assert_eq!(tidy("ผู้ใช้", 64), "ผู้ใช้", "other scripts pass through");
+    }
+}

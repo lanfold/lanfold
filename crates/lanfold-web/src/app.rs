@@ -12,11 +12,11 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream, StreamExt};
 use lanfold_proto::api::{
-    ApiError, LoginOptions, LoginVia, MetricPoint, Role, Session, SessionUser,
+    ApiError, AuditNote, LoginOptions, LoginVia, MetricPoint, Permission, Session, SessionUser,
 };
 use lanfold_proto::rpc::{FirewallOp, LogQuery, MetricsQuery, method};
 use serde::Deserialize;
@@ -25,12 +25,14 @@ use serde_json::{Value, json};
 use crate::agent::{AgentApi, unavailable};
 use crate::assets::Assets;
 use crate::auth::{self, Active, LoginLimiter, Sessions};
-use crate::users::UsersFile;
+use crate::users::{RoleCache, UsersFile};
 
 const CSRF_HEADER: &str = "x-csrf-token";
 /// Points sent when a realtime stream starts: three minutes at one per 2 s.
 const STREAM_SNAPSHOT: usize = 90;
 const STREAM_EVERY: Duration = Duration::from_secs(2);
+
+mod users_api;
 
 #[derive(Clone)]
 pub struct AppState(Arc<Inner>);
@@ -44,6 +46,9 @@ impl std::fmt::Debug for AppState {
 struct Inner {
     agent: Arc<dyn AgentApi>,
     users_file: PathBuf,
+    roles: RoleCache,
+    /// One writer at a time to the users file (the Users page, last-login updates).
+    users_lock: std::sync::Mutex<()>,
     sessions: Sessions,
     limiter: LoginLimiter,
     secure_cookie: bool,
@@ -62,6 +67,8 @@ impl AppState {
         Self(Arc::new(Inner {
             agent,
             users_file,
+            roles: RoleCache::default(),
+            users_lock: std::sync::Mutex::new(()),
             sessions: Sessions::default(),
             limiter: LoginLimiter::default(),
             secure_cookie,
@@ -139,6 +146,12 @@ pub fn router(state: AppState) -> Router {
         .route("/firewall/confirm", post(firewall_confirm))
         .route("/firewall/rollback", post(firewall_rollback))
         .route("/firewall/discard", post(firewall_discard))
+        .route("/users", get(users_api::list).post(users_api::create))
+        .route(
+            "/users/{name}",
+            put(users_api::change).delete(users_api::remove),
+        )
+        .route("/session/password", put(users_api::change_own_password))
         // The panel is read-only until the write path (M3) exists.
         .route(
             "/processes/{pid}/signal",
@@ -196,8 +209,22 @@ fn csrf_ok(headers: &HeaderMap, active: &Active) -> bool {
         .is_some_and(|v| auth::constant_time_eq(v, &active.csrf))
 }
 
+/// The session for a token, brought up to date with the users file: a user who
+/// was removed is signed out, and one whose role changed gets the new role.
+fn live(inner: &Inner, token: &str) -> Option<Active> {
+    let active = inner.sessions.touch(token)?;
+    match inner.roles.role_of(&inner.users_file, &active.user.name) {
+        None => {
+            inner.sessions.remove(token);
+            None
+        }
+        Some(role) if role != active.user.role => inner.sessions.set_role(token, role),
+        Some(_) => Some(active),
+    }
+}
+
 async fn require_session(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
-    let Some(active) = token_of(req.headers()).and_then(|t| state.0.sessions.touch(&t)) else {
+    let Some(active) = token_of(req.headers()).and_then(|t| live(&state.0, &t)) else {
         return unauthenticated().into_response();
     };
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
@@ -221,7 +248,7 @@ async fn session_get(
     headers: HeaderMap,
 ) -> Result<Json<Session>, Failure> {
     let active = token_of(&headers)
-        .and_then(|t| state.0.sessions.touch(&t))
+        .and_then(|t| live(&state.0, &t))
         .ok_or_else(unauthenticated)?;
     Ok(Json(session_body(&active)))
 }
@@ -260,7 +287,12 @@ async fn session_login(
     let who = name.clone();
     // argon2 is deliberately slow: keep it off the async threads.
     let verified = tokio::task::spawn_blocking(move || {
-        UsersFile::load(&path).map(|f| f.verify(&who, &password).map(|u| u.role))
+        UsersFile::load(&path).map(|f| {
+            (
+                f.verify(&who, &password).map(|u| u.role),
+                f.get(&who).is_some(),
+            )
+        })
     })
     .await
     .map_err(|_| Failure::from(unavailable()))?
@@ -270,11 +302,29 @@ async fn session_login(
         )
     })?;
 
+    let (verified, exists) = verified;
     let Some(role) = verified else {
         state.0.limiter.failure(&name);
+        // Only for names that exist: a stream of made-up names must not fill the log.
+        if exists {
+            let locked = state.0.limiter.check(&name).is_err();
+            audit_later(
+                &state,
+                &name,
+                if locked {
+                    "login locked"
+                } else {
+                    "login failed"
+                },
+                false,
+                "wrong password",
+            );
+        }
         return Err(invalid());
     };
     state.0.limiter.success(&name);
+    record_login(&state, &name);
+    audit_later(&state, &name, "login", true, "");
     let (token, active) = state
         .0
         .sessions
@@ -302,7 +352,7 @@ async fn session_logout(
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     let token = token_of(&headers).ok_or_else(unauthenticated)?;
-    let active = state.0.sessions.touch(&token).ok_or_else(unauthenticated)?;
+    let active = live(&state.0, &token).ok_or_else(unauthenticated)?;
     if !csrf_ok(&headers, &active) {
         return Err(Failure::new(StatusCode::FORBIDDEN, "csrf", "error.csrf"));
     }
@@ -434,7 +484,7 @@ async fn stream_metrics(
                 tokio::time::sleep(STREAM_EVERY).await;
             }
             // Signed out or expired: end the stream; the client reconnects and gets a 401.
-            st.sessions.touch(&token)?;
+            live(&st, &token)?;
             let (events, last) = if sent {
                 let points = fetch(last, 10).await.unwrap_or_default();
                 let last = points.last().map_or(last, |p| p.t);
@@ -463,9 +513,9 @@ async fn stream_metrics(
 
 // ───────────────────────── firewall ─────────────────────────
 
-/// Changing the firewall needs the admin role; reading it does not.
-fn require_admin(who: &Active) -> Result<(), Failure> {
-    if who.user.role == Role::Admin {
+/// Whether the user's role allows `permission`; otherwise a 403 the frontend can show.
+fn require(who: &Active, permission: Permission) -> Result<(), Failure> {
+    if who.user.role.allows(permission) {
         Ok(())
     } else {
         Err(Failure::new(
@@ -494,7 +544,7 @@ async fn firewall_save(
     Extension(who): Extension<Active>,
     Json(config): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
-    require_admin(&who)?;
+    require(&who, Permission::FirewallWrite)?;
     let actor = who.user.name;
     firewall_call(&state, FirewallOp::Save { actor, config }).await
 }
@@ -503,7 +553,7 @@ async fn firewall_apply(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require_admin(&who)?;
+    require(&who, Permission::FirewallWrite)?;
     firewall_call(
         &state,
         FirewallOp::Apply {
@@ -517,7 +567,7 @@ async fn firewall_discard(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require_admin(&who)?;
+    require(&who, Permission::FirewallWrite)?;
     firewall_call(
         &state,
         FirewallOp::Discard {
@@ -537,7 +587,7 @@ async fn firewall_confirm(
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require_admin(&who)?;
+    require(&who, Permission::FirewallWrite)?;
     let (actor, id) = (who.user.name, body.id);
     firewall_call(&state, FirewallOp::Confirm { actor, id }).await
 }
@@ -547,9 +597,72 @@ async fn firewall_rollback(
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require_admin(&who)?;
+    require(&who, Permission::FirewallWrite)?;
     let (actor, id) = (who.user.name, body.id);
     firewall_call(&state, FirewallOp::Rollback { actor, id }).await
+}
+
+// ───────────────────────── audit and last login ─────────────────────────
+
+fn audit_note(actor: &str, action: &str, ok: bool, detail: impl Into<String>) -> Option<Value> {
+    serde_json::to_value(AuditNote {
+        actor: actor.to_owned(),
+        action: action.to_owned(),
+        ok,
+        detail: detail.into(),
+    })
+    .ok()
+}
+
+/// Waits for the agent to take the note. A note that cannot be delivered is
+/// reported on stderr, not hidden, but does not undo the change it is about.
+async fn audit_now(
+    state: &AppState,
+    actor: &str,
+    action: &str,
+    ok: bool,
+    detail: impl Into<String>,
+) {
+    let Some(params) = audit_note(actor, action, ok, detail) else {
+        return;
+    };
+    if let Err(e) = state.0.agent.call(method::AUDIT, params).await {
+        eprintln!(
+            "lanfold-web: could not record {action:?} in the audit log: {}",
+            e.code
+        );
+    }
+}
+
+/// The same, without making the caller wait (sign-ins).
+fn audit_later(state: &AppState, actor: &str, action: &str, ok: bool, detail: &str) {
+    let Some(params) = audit_note(actor, action, ok, detail) else {
+        return;
+    };
+    let (agent, action) = (Arc::clone(&state.0.agent), action.to_owned());
+    tokio::spawn(async move {
+        if let Err(e) = agent.call(method::AUDIT, params).await {
+            eprintln!(
+                "lanfold-web: could not record {action:?} in the audit log: {}",
+                e.code
+            );
+        }
+    });
+}
+
+/// Remembers when the user last signed in. Failing to is not worth failing a sign-in for.
+fn record_login(state: &AppState, name: &str) {
+    let (inner, name) = (Arc::clone(&state.0), name.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let _guard = inner
+            .users_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Ok(mut file) = UsersFile::load(&inner.users_file) {
+            file.touch_login(&name, now_ms());
+            let _ = file.save(&inner.users_file);
+        }
+    });
 }
 
 // ───────────────────────── frontend ─────────────────────────

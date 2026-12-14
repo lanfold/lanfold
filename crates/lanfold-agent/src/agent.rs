@@ -71,6 +71,8 @@ pub struct Agent {
     platform: Arc<Mutex<Option<Arc<PlatformInfo>>>>,
     /// The apply engine; without one the write methods answer "unavailable".
     pub(crate) engine: Option<Arc<lanfold_core::apply::Engine>>,
+    /// Where audit notes from the web server go.
+    pub(crate) audit: Option<Arc<dyn lanfold_core::audit::Audit>>,
 }
 
 fn read(path: &str) -> Option<String> {
@@ -147,6 +149,13 @@ impl Agent {
     #[must_use]
     pub fn with_engine(mut self, engine: Arc<lanfold_core::apply::Engine>) -> Self {
         self.engine = Some(engine);
+        self
+    }
+
+    /// Lets the web server add its own entries (sign-ins, user changes) to the audit log.
+    #[must_use]
+    pub fn with_audit(mut self, audit: Arc<dyn lanfold_core::audit::Audit>) -> Self {
+        self.audit = Some(audit);
         self
     }
 
@@ -282,6 +291,15 @@ impl Agent {
                 Err(e) => Err(bad_params(&e)),
             },
             method::PROCESSES => self.processes().await.and_then(|v| json(&v)),
+            method::AUDIT => {
+                match serde_json::from_value::<lanfold_proto::api::AuditNote>(req.params.clone()) {
+                    Ok(note) => {
+                        self.audit_note(note);
+                        json(&serde_json::json!({ "ok": true }))
+                    }
+                    Err(e) => Err(bad_params(&e)),
+                }
+            }
             method::FIREWALL => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
                 Ok(op) => self.firewall(op).await,
                 Err(e) => Err(bad_params(&e)),

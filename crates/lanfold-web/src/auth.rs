@@ -95,6 +95,24 @@ impl Sessions {
     pub fn remove(&self, token: &str) {
         lock(&self.map).remove(token);
     }
+
+    /// Signs a user out everywhere (their role or password changed, or they were removed).
+    pub fn remove_user(&self, name: &str) {
+        lock(&self.map).retain(|_, e| e.active.user.name != name);
+    }
+
+    /// Signs a user out everywhere except in the session that made the change.
+    pub fn remove_user_except(&self, name: &str, keep: &str) {
+        lock(&self.map).retain(|t, e| t == keep || e.active.user.name != name);
+    }
+
+    /// The role changed behind the session's back: the session now says so.
+    pub fn set_role(&self, token: &str, role: lanfold_proto::api::Role) -> Option<Active> {
+        let mut map = lock(&self.map);
+        let e = map.get_mut(token)?;
+        e.active.user.role = role;
+        Some(e.active.clone())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -214,5 +232,45 @@ mod tests {
         l.success("a");
         l.failure("a");
         assert!(l.check("a").is_ok());
+    }
+}
+
+#[cfg(test)]
+mod user_session_tests {
+    use lanfold_proto::api::{LoginVia, Role, SessionUser};
+
+    use super::*;
+
+    fn user(name: &str) -> SessionUser {
+        SessionUser {
+            name: name.into(),
+            role: Role::Admin,
+            via: LoginVia::Password,
+        }
+    }
+
+    #[test]
+    fn a_user_can_be_signed_out_everywhere_or_everywhere_else() {
+        let s = Sessions::default();
+        let (a1, _) = s.create(user("a")).expect("create");
+        let (a2, _) = s.create(user("a")).expect("create");
+        let (b1, _) = s.create(user("b")).expect("create");
+        s.remove_user_except("a", &a1);
+        assert!(s.touch(&a1).is_some() && s.touch(&a2).is_none() && s.touch(&b1).is_some());
+        s.remove_user("a");
+        assert!(s.touch(&a1).is_none());
+        assert!(s.touch(&b1).is_some(), "other users are untouched");
+    }
+
+    #[test]
+    fn a_session_can_learn_its_new_role() {
+        let s = Sessions::default();
+        let (t, _) = s.create(user("a")).expect("create");
+        assert_eq!(
+            s.set_role(&t, Role::Viewer).map(|a| a.user.role),
+            Some(Role::Viewer)
+        );
+        assert_eq!(s.touch(&t).map(|a| a.user.role), Some(Role::Viewer));
+        assert!(s.set_role("nope", Role::Viewer).is_none());
     }
 }

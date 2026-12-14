@@ -143,10 +143,13 @@ fn user_add(cfg: &WebConfig, name: &str, role: Option<&str>) -> ExitCode {
         Ok(f) => f,
         Err(e) => return fail(&format!("cannot read {}: {e}", cfg.users_file.display())),
     };
+    // Changing an existing user keeps their last sign-in.
+    let last_login_ms = file.get(name).and_then(|u| u.last_login_ms);
     file.upsert(UserRecord {
         name: name.to_owned(),
         role,
         password_hash: hash,
+        last_login_ms,
     });
     if let Err(e) = file.save(&cfg.users_file) {
         return fail(&format!("cannot write {}: {e}", cfg.users_file.display()));
