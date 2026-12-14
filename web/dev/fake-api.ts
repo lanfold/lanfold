@@ -29,6 +29,16 @@ import {
   saveFirewall,
   type FakeError,
 } from "./fake-firewall.ts";
+import {
+  applyNetwork,
+  configureFakeAddressing,
+  confirmNetwork,
+  discardNetwork,
+  getNetworkView,
+  planNetwork,
+  rollbackNetwork,
+  saveNetwork,
+} from "./fake-addressing.ts";
 import { changeOwnPassword, changeUser, createUser, getUsersView, removeUser, resetFakeUsers } from "./fake-users.ts";
 import {
   flushArp,
@@ -341,6 +351,11 @@ export function fakeApi(): Plugin {
           resetFakeUsers();
           return sendJson(res, 200, { ok: true });
         }
+        if (path === "/network/dev" && method === "POST") {
+          const body = (await readJson(req).catch(() => null)) as { windowS?: number; reset?: boolean } | null;
+          configureFakeAddressing(body ?? {});
+          return sendJson(res, 200, { ok: true });
+        }
         // Dev-only hook for the end-to-end tests: reset the fake firewall or shorten its confirmation window.
         if (path === "/firewall/dev" && method === "POST") {
           const body = (await readJson(req).catch(() => null)) as { windowS?: number; reset?: boolean } | null;
@@ -386,6 +401,16 @@ export function fakeApi(): Plugin {
             const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
             const id = typeof body?.id === "string" ? body.id : "";
             return reply(path === "/firewall/confirm" ? confirmFirewall(id) : rollbackFirewall(id));
+          }
+          if (path === "/network/config" && method === "PUT") {
+            return reply(saveNetwork(await readJson(req).catch(() => null)));
+          }
+          if (path === "/network/apply" && method === "POST") return reply(applyNetwork());
+          if (path === "/network/discard" && method === "POST") return reply(discardNetwork());
+          if ((path === "/network/confirm" || path === "/network/rollback") && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
+            const id = typeof body?.id === "string" ? body.id : "";
+            return reply(path === "/network/confirm" ? confirmNetwork(id) : rollbackNetwork(id));
           }
           if (path === "/routes/flush-arp" && method === "POST") {
             return sendJson(res, 200, flushArp());
@@ -596,6 +621,8 @@ export function fakeApi(): Plugin {
           "/lan": getLan,
           "/firewall/config": getFirewallView,
           "/firewall/plan": planFirewall,
+          "/network/config": getNetworkView,
+          "/network/plan": planNetwork,
           "/bandwidth": () => getBandwidth(url.searchParams.get("range") ?? "today", url.searchParams.get("wan") ?? "all"),
           "/routes": getRoutes,
           "/devices": getDevices,

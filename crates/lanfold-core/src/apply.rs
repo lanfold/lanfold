@@ -214,6 +214,11 @@ impl Engine {
             .map(|_| BusyGuard(&self.busy))
     }
 
+    /// Whether a backend for `category` is installed in this engine.
+    pub fn has(&self, category: &str) -> bool {
+        self.appliers.iter().any(|a| a.category() == category)
+    }
+
     fn applier(&self, category: &str) -> Result<&Arc<dyn Applier>, ApplyError> {
         self.appliers
             .iter()

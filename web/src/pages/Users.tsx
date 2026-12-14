@@ -17,7 +17,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 const ROLES: Role[] = ["admin", "operator", "viewer"];
-const PERMISSIONS: Permission[] = ["view", "firewall_write", "users_manage"];
+const PERMISSIONS: Permission[] = ["view", "firewall_write", "network_write", "users_manage"];
 const MIN_PASSWORD = 8;
 
 const roleKey = (r: Role): MessageKey => `users.role.${r}`;

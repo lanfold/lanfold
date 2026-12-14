@@ -213,6 +213,17 @@ jobs:
             CFG="$PWD/crates/lanfold-backend-nft/tests/packets.json" \
             unshare --net sh tests/e2e/firewall.sh
 
+  # The systemd-networkd backend renders `.network` files; a real networkd in a
+  # privileged container (its own network namespace) must take them up.
+  networkd:
+    name: networkd (real systemd-networkd in a container)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/e2e/networkd.sh
+
   # Run the static binary inside each supported distro's container image.
   # The binary runs through `docker run` (not `container:`) so JavaScript
   # actions are never needed inside musl-based images such as Alpine.

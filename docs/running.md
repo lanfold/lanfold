@@ -97,6 +97,30 @@ working beside it. The structured model (zones, traffic rules, port forwards, NA
 
 Only admins can change the firewall; everyone signed in can read it.
 
+## Changing interface addressing (systemd-networkd)
+
+Off by default. Start the agent with `--network-dir /etc/systemd/network` and the Interfaces page
+gets a **Configure** button per interface (administrators only): DHCP or static addresses, gateway,
+DNS and MTU. It uses the same save, plan, apply, confirm-or-roll-back flow as the firewall, over the
+`network` category (`/api/v1/network/{config,plan,apply,confirm,rollback,discard}`; plan, apply,
+confirm and rollback act on every pending category at once, the firewall's included).
+
+- Lanfold writes only `05-lanfold-<interface>.network`, each starting with a marker line. It never
+  edits or deletes a file without that marker and refuses to overwrite a same-named file it did not
+  write. The `05-` prefix sorts before the usual `10-` (netplan), `20-` and `99-` files, so for an
+  interface Lanfold manages, its file wins; interfaces that are not listed are left alone.
+- Applying runs `networkctl reload`, then `networkctl reconfigure <interface>` for each changed one.
+  A link that does not exist makes the apply fail and roll back.
+- Health check: if the machine had an IPv4 default route before the apply, it must have one after
+  (given up to 15 s for DHCP). A box that never had one is not failed for lacking one.
+- A gateway must be inside one of the interface's own subnets: the usual way to lock yourself out.
+- Do not point this at the interface you reach the panel through unless you mean to: the 90 s
+  confirmation window is the safety net, and it only helps if the change keeps you connected or you
+  can wait for the automatic rollback.
+- Tested with real networkd by `tests/e2e/networkd.sh` (CI job `networkd`).
+- Not yet: IPv6 router advertisements and DHCPv6 settings, bridges/VLANs/bonds, Wi-Fi, NetworkManager
+  and netplan backends. Operators cannot change addressing yet (`network_write` is admin-only).
+
 ## Starting at boot, and what survives a reboot
 
 The kernel's firewall does not survive a reboot, so the agent puts it back: on every start it first undoes an apply

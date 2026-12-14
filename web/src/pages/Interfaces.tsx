@@ -1,26 +1,36 @@
-import { interfacesQuery } from "@/api/queries.ts";
+import { interfacesQuery, sessionQuery } from "@/api/queries.ts";
+import type { InterfaceView } from "@/api/types.ts";
 import { KeyValues, PageHeader } from "@/components/page.tsx";
 import { QueryState } from "@/components/QueryState.tsx";
 import { StatusBadge, ZoneBadge } from "@/components/status.tsx";
 import { Alert, AlertDescription } from "@/components/ui/alert.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
 import { useI18n } from "@/i18n/index.tsx";
 import { formatBytes, formatDuration } from "@/lib/format.ts";
 import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
+import { useState } from "react";
+import { ConfigureDialog, configOf, useAddressing } from "./interfaces/addressing.tsx";
 
 export function InterfacesPage() {
   const { t, tDynamic, lang } = useI18n();
   const ifaces = useQuery(interfacesQuery);
+  const session = useQuery(sessionQuery);
+  const net = useAddressing(session.data?.user.role === "admin");
+  const [editing, setEditing] = useState<InterfaceView | null>(null);
 
   return (
     <>
       <PageHeader title={t("interfaces.title")} subtitle={t("interfaces.subtitle")} />
-      <Alert>
-        <Info />
-        <AlertDescription>{t("interfaces.read_only")}</AlertDescription>
-      </Alert>
+      {net.bar}
+      {net.available ? null : (
+        <Alert>
+          <Info />
+          <AlertDescription>{t("interfaces.read_only")}</AlertDescription>
+        </Alert>
+      )}
       <QueryState query={ifaces} skeleton={320}>
         {(list) => (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(400px,100%),1fr))] gap-4">
@@ -56,12 +66,32 @@ export function InterfacesPage() {
                   {i.managed_by ? (
                     <p className="pt-2 text-xs text-muted-foreground">{t("interfaces.managed_by", { service: i.managed_by })}</p>
                   ) : null}
+                  {net.available ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-3">
+                      {configOf(net.view, i.device) ? <Badge variant="outline">{t("interfaces.lanfold_managed")}</Badge> : null}
+                      {net.canEdit ? (
+                        <Button type="button" size="sm" variant="outline" aria-label={t("interfaces.configure.title", { name: i.device })} onClick={() => setEditing(i)}>
+                          {t("interfaces.configure.button")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
             ))}
           </div>
         )}
       </QueryState>
+      {editing ? (
+        <ConfigureDialog
+          iface={editing}
+          saved={configOf(net.view, editing.device)}
+          saving={net.saving}
+          onSave={(next) => net.setInterface(editing.device, next)}
+          onStop={() => net.setInterface(editing.device, null)}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
     </>
   );
 }

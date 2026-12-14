@@ -28,7 +28,7 @@ test.describe("users and roles @desktop", () => {
     await expect(row(page, "operator")).toBeVisible();
     await expect(row(page, "viewer")).toContainText("Never");
     // The matrix comes from the server: administrators may do everything, the others only look.
-    for (const p of ["view", "firewall_write", "users_manage"]) {
+    for (const p of ["view", "firewall_write", "network_write", "users_manage"]) {
       await expect(page.getByTestId(`perm-admin-${p}`).getByLabel("Allowed")).toBeVisible();
     }
     await expect(page.getByTestId("perm-viewer-view").getByLabel("Allowed")).toBeVisible();

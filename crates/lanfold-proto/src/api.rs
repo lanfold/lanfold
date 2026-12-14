@@ -69,10 +69,17 @@ pub enum Permission {
     FirewallWrite,
     /// Add, change and remove users.
     UsersManage,
+    /// Save, apply, confirm and roll back network (interface) changes.
+    NetworkWrite,
 }
 
 impl Permission {
-    pub const ALL: [Self; 3] = [Self::View, Self::FirewallWrite, Self::UsersManage];
+    pub const ALL: [Self; 4] = [
+        Self::View,
+        Self::FirewallWrite,
+        Self::UsersManage,
+        Self::NetworkWrite,
+    ];
 }
 
 impl Role {

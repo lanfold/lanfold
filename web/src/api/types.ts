@@ -325,6 +325,27 @@ export interface ApplyWaiting {
   categories: string[];
 }
 
+/** How one interface gets its addresses (`lanfold-proto/src/network.rs`). */
+export interface NetworkInterfaceConfig {
+  name: string;
+  dhcp: boolean;
+  /** `address/prefix` */
+  addresses: string[];
+  gateway?: string;
+  dns: string[];
+  mtu?: number;
+}
+
+export interface NetworkConfig {
+  interfaces: NetworkInterfaceConfig[];
+}
+
+export interface NetworkView {
+  current: NetworkConfig | null;
+  pending: NetworkConfig | null;
+  waiting: ApplyWaiting | null;
+}
+
 export interface FirewallView {
   /** Applied and confirmed; null until the first confirmed apply. */
   current: FirewallConfig | null;
@@ -820,7 +841,7 @@ export interface FleetState {
 // ───────── users and roles (mirrors lanfold-proto's api.rs) ─────────
 
 export type Role = "admin" | "operator" | "viewer";
-export type Permission = "view" | "firewall_write" | "users_manage";
+export type Permission = "view" | "firewall_write" | "users_manage" | "network_write";
 
 export interface UserSummary {
   name: string;

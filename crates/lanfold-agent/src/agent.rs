@@ -301,7 +301,11 @@ impl Agent {
                 }
             }
             method::FIREWALL => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
-                Ok(op) => self.firewall(op).await,
+                Ok(op) => self.changes("firewall", op).await,
+                Err(e) => Err(bad_params(&e)),
+            },
+            method::NETWORK => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
+                Ok(op) => self.changes("network", op).await,
                 Err(e) => Err(bad_params(&e)),
             },
             method::METRICS => match serde_json::from_value::<MetricsQuery>(req.params.clone()) {

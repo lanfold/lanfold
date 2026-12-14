@@ -12,8 +12,6 @@ use serde_json::Value;
 
 use crate::agent::Agent;
 
-const CATEGORY: &str = "firewall";
-
 /// How an engine error reaches the API: a stable code, a key the frontend
 /// translates, and the engine's own wording as detail.
 pub fn api_error(e: &ApplyError) -> ApiError {
@@ -38,16 +36,26 @@ fn json<T: Serialize>(v: &T) -> Result<Value, ApiError> {
 }
 
 impl Agent {
-    pub(crate) async fn firewall(&self, op: FirewallOp) -> Result<Value, ApiError> {
-        let engine = self.engine.as_ref().ok_or_else(|| {
-            ApiError::new("firewall_unavailable", "error.agent_unavailable")
-                .with_detail("this agent runs without a firewall backend")
-        })?;
+    /// The methods of one category of desired state (`firewall`, `network`). Plan, apply,
+    /// confirm and rollback act on every pending category at once.
+    pub(crate) async fn changes(
+        &self,
+        category: &'static str,
+        op: FirewallOp,
+    ) -> Result<Value, ApiError> {
+        let engine = self
+            .engine
+            .as_ref()
+            .filter(|e| e.has(category))
+            .ok_or_else(|| {
+                ApiError::new("firewall_unavailable", "error.agent_unavailable")
+                    .with_detail(format!("this agent runs without a {category} backend"))
+            })?;
         let fail = |e: ApplyError| api_error(&e);
         match op {
             FirewallOp::Get => {
-                let current = engine.current(CATEGORY).map_err(fail)?;
-                let pending = engine.pending().map_err(fail)?.remove(CATEGORY);
+                let current = engine.current(category).map_err(fail)?;
+                let pending = engine.pending().map_err(fail)?.remove(category);
                 let waiting = engine.status(Instant::now()).map(|s| ApplyStatus {
                     id: s.id,
                     remaining_s: s.remaining_s,
@@ -61,7 +69,7 @@ impl Agent {
             }
             FirewallOp::Save { actor, config } => {
                 engine
-                    .save_pending(&actor, CATEGORY, &config)
+                    .save_pending(&actor, category, &config)
                     .map_err(fail)?;
                 json(&serde_json::json!({ "ok": true }))
             }
@@ -95,7 +103,7 @@ impl Agent {
                 json(&serde_json::json!({ "ok": true }))
             }
             FirewallOp::Discard { actor } => {
-                engine.discard_pending(&actor, CATEGORY).map_err(fail)?;
+                engine.discard_pending(&actor, category).map_err(fail)?;
                 json(&serde_json::json!({ "ok": true }))
             }
         }

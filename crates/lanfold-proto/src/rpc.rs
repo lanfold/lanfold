@@ -61,6 +61,10 @@ pub mod method {
     /// Params: [`super::FirewallOp`]. The only methods that change the system
     /// are the ones behind this name, and they go through the apply engine.
     pub const FIREWALL: &str = "firewall";
+    /// Params: [`super::FirewallOp`] again, for the network category. Plan, apply,
+    /// confirm and rollback act on every pending category at once, as they do
+    /// behind [`FIREWALL`].
+    pub const NETWORK: &str = "network";
     /// Params: [`crate::api::AuditNote`]. Appends one entry to the audit log.
     pub const AUDIT: &str = "audit";
 }

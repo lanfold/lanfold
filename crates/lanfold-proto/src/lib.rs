@@ -6,5 +6,6 @@
 
 pub mod api;
 pub mod firewall;
+pub mod network;
 pub mod rpc;
 pub mod time;

@@ -26,11 +26,13 @@ mod run {
         state_dir: PathBuf,
         audit_log: PathBuf,
         confirm_window: Duration,
+        /// networkd's configuration directory; the network backend is off without it.
+        network_dir: Option<PathBuf>,
     }
 
     fn usage() {
         eprintln!(
-            "usage: lanfold-agent [--socket PATH] [--socket-group GROUP] [--state-dir DIR] [--audit-log FILE] [--confirm-window SECONDS]\n\
+            "usage: lanfold-agent [--socket PATH] [--socket-group GROUP] [--state-dir DIR] [--audit-log FILE] [--confirm-window SECONDS] [--network-dir DIR]\n\
              defaults: {DEFAULT_SOCKET}, {DEFAULT_STATE_DIR}, {DEFAULT_AUDIT_LOG}, {DEFAULT_CONFIRM_WINDOW_S}"
         );
     }
@@ -42,6 +44,7 @@ mod run {
             state_dir: PathBuf::from(DEFAULT_STATE_DIR),
             audit_log: PathBuf::from(DEFAULT_AUDIT_LOG),
             confirm_window: Duration::from_secs(DEFAULT_CONFIRM_WINDOW_S),
+            network_dir: None,
         };
         let mut args = std::env::args().skip(1);
         while let Some(a) = args.next() {
@@ -51,6 +54,7 @@ mod run {
                 "--socket-group" => o.socket_group = Some(value),
                 "--state-dir" => o.state_dir = PathBuf::from(value),
                 "--audit-log" => o.audit_log = PathBuf::from(value),
+                "--network-dir" => o.network_dir = Some(PathBuf::from(value)),
                 "--confirm-window" => {
                     let s: u64 = value.parse().ok().filter(|s| (5..=3600).contains(s))?;
                     o.confirm_window = Duration::from_secs(s);
@@ -62,11 +66,16 @@ mod run {
     }
 
     fn engine(o: &Options, audit: Arc<FileAudit>) -> Engine {
+        // Dependency order: the network first, then the firewall on top of it.
+        let mut appliers: Vec<Arc<dyn Applier>> = Vec::new();
+        #[cfg(all(target_os = "linux", feature = "backend-networkd"))]
+        if let Some(dir) = &o.network_dir {
+            appliers.push(Arc::new(lanfold_backend_networkd::NetworkdApplier::new(
+                dir,
+            )));
+        }
         #[cfg(all(target_os = "linux", feature = "backend-nft"))]
-        let appliers: Vec<Arc<dyn Applier>> =
-            vec![Arc::new(lanfold_backend_nft::NftApplier::system())];
-        #[cfg(not(all(target_os = "linux", feature = "backend-nft")))]
-        let appliers: Vec<Arc<dyn Applier>> = Vec::new();
+        appliers.push(Arc::new(lanfold_backend_nft::NftApplier::system()));
         Engine::new(
             appliers,
             StateStore::new(&o.state_dir),

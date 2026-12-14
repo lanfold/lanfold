@@ -15,7 +15,7 @@ interface Rec {
 }
 
 const ROLES: { role: Role; permissions: Permission[] }[] = [
-  { role: "admin", permissions: ["view", "firewall_write", "users_manage"] },
+  { role: "admin", permissions: ["view", "firewall_write", "users_manage", "network_write"] },
   { role: "operator", permissions: ["view"] },
   { role: "viewer", permissions: ["view"] },
 ];

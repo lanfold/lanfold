@@ -10,6 +10,7 @@ import type {
   DevicesState,
   DiagnosticsState,
   FirewallView,
+  NetworkView,
   PlanEntry,
   FleetState,
   GuestState,
@@ -128,6 +129,19 @@ export const firewallConfigQuery = queryOptions({
   queryKey: ["firewall"],
   queryFn: ({ signal }) => getJson<FirewallView>("/firewall/config", signal),
   refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
+});
+
+/** Same shape and polling as the firewall's: the apply engine is shared. A 503 means this machine has no network backend. */
+export const networkConfigQuery = queryOptions({
+  queryKey: ["network"],
+  queryFn: ({ signal }) => getJson<NetworkView>("/network/config", signal),
+  refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
+  retry: false,
+});
+
+export const networkPlanQuery = queryOptions({
+  queryKey: ["network-plan"],
+  queryFn: ({ signal }) => getJson<PlanEntry[]>("/network/plan", signal),
 });
 
 export const firewallPlanQuery = queryOptions({

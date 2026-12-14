@@ -140,12 +140,24 @@ pub fn router(state: AppState) -> Router {
         .route("/logs", get(logs))
         .route("/metrics/history", get(metrics_history))
         .route("/stream/metrics", get(stream_metrics))
-        .route("/firewall/config", get(firewall_get).put(firewall_save))
-        .route("/firewall/plan", get(firewall_plan))
-        .route("/firewall/apply", post(firewall_apply))
-        .route("/firewall/confirm", post(firewall_confirm))
-        .route("/firewall/rollback", post(firewall_rollback))
-        .route("/firewall/discard", post(firewall_discard))
+        .route(
+            "/firewall/config",
+            get(changes_get::<false>).put(changes_save::<false>),
+        )
+        .route("/firewall/plan", get(changes_plan::<false>))
+        .route("/firewall/apply", post(changes_apply::<false>))
+        .route("/firewall/confirm", post(changes_confirm::<false>))
+        .route("/firewall/rollback", post(changes_rollback::<false>))
+        .route("/firewall/discard", post(changes_discard::<false>))
+        .route(
+            "/network/config",
+            get(changes_get::<true>).put(changes_save::<true>),
+        )
+        .route("/network/plan", get(changes_plan::<true>))
+        .route("/network/apply", post(changes_apply::<true>))
+        .route("/network/confirm", post(changes_confirm::<true>))
+        .route("/network/rollback", post(changes_rollback::<true>))
+        .route("/network/discard", post(changes_discard::<true>))
         .route("/users", get(users_api::list).post(users_api::create))
         .route(
             "/users/{name}",
@@ -526,35 +538,65 @@ fn require(who: &Active, permission: Permission) -> Result<(), Failure> {
     }
 }
 
-async fn firewall_call(state: &AppState, op: FirewallOp) -> Result<Json<Value>, Failure> {
+/// The firewall and the network share one apply engine, so they share handlers:
+/// `NET` picks the agent method and the permission.
+async fn changes_call<const NET: bool>(
+    state: &AppState,
+    op: FirewallOp,
+) -> Result<Json<Value>, Failure> {
     let params = serde_json::to_value(op).map_err(|_| Failure::from(unavailable()))?;
-    Ok(Json(state.0.agent.call(method::FIREWALL, params).await?))
+    Ok(Json(
+        state
+            .0
+            .agent
+            .call(
+                if NET {
+                    method::NETWORK
+                } else {
+                    method::FIREWALL
+                },
+                params,
+            )
+            .await?,
+    ))
 }
 
-async fn firewall_get(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
-    firewall_call(&state, FirewallOp::Get).await
+fn write_permission(net: bool) -> Permission {
+    if net {
+        Permission::NetworkWrite
+    } else {
+        Permission::FirewallWrite
+    }
 }
 
-async fn firewall_plan(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
-    firewall_call(&state, FirewallOp::Plan).await
+async fn changes_get<const NET: bool>(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, Failure> {
+    changes_call::<NET>(&state, FirewallOp::Get).await
 }
 
-async fn firewall_save(
+async fn changes_plan<const NET: bool>(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, Failure> {
+    changes_call::<NET>(&state, FirewallOp::Plan).await
+}
+
+async fn changes_save<const NET: bool>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(config): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, Permission::FirewallWrite)?;
+    require(&who, write_permission(NET))?;
     let actor = who.user.name;
-    firewall_call(&state, FirewallOp::Save { actor, config }).await
+    changes_call::<NET>(&state, FirewallOp::Save { actor, config }).await
 }
 
-async fn firewall_apply(
+async fn changes_apply<const NET: bool>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, Permission::FirewallWrite)?;
-    firewall_call(
+    require(&who, write_permission(NET))?;
+    changes_call::<NET>(
         &state,
         FirewallOp::Apply {
             actor: who.user.name,
@@ -563,12 +605,12 @@ async fn firewall_apply(
     .await
 }
 
-async fn firewall_discard(
+async fn changes_discard<const NET: bool>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, Permission::FirewallWrite)?;
-    firewall_call(
+    require(&who, write_permission(NET))?;
+    changes_call::<NET>(
         &state,
         FirewallOp::Discard {
             actor: who.user.name,
@@ -582,24 +624,24 @@ struct IdBody {
     id: String,
 }
 
-async fn firewall_confirm(
+async fn changes_confirm<const NET: bool>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, Permission::FirewallWrite)?;
+    require(&who, write_permission(NET))?;
     let (actor, id) = (who.user.name, body.id);
-    firewall_call(&state, FirewallOp::Confirm { actor, id }).await
+    changes_call::<NET>(&state, FirewallOp::Confirm { actor, id }).await
 }
 
-async fn firewall_rollback(
+async fn changes_rollback<const NET: bool>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, Permission::FirewallWrite)?;
+    require(&who, write_permission(NET))?;
     let (actor, id) = (who.user.name, body.id);
-    firewall_call(&state, FirewallOp::Rollback { actor, id }).await
+    changes_call::<NET>(&state, FirewallOp::Rollback { actor, id }).await
 }
 
 // ───────────────────────── audit and last login ─────────────────────────

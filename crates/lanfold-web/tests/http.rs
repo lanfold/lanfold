@@ -40,11 +40,15 @@ impl FakeAgent {
     }
 
     fn firewall_calls(&self) -> Vec<Value> {
+        self.calls_of("firewall")
+    }
+
+    fn calls_of(&self, method: &str) -> Vec<Value> {
         self.calls
             .lock()
             .expect("lock")
             .iter()
-            .filter(|(m, _)| m == "firewall")
+            .filter(|(m, _)| m == method)
             .map(|(_, p)| p.clone())
             .collect()
     }
@@ -80,7 +84,7 @@ impl AgentApi for FakeAgent {
                     Err(ApiError::new("invalid", "error.invalid_config")
                         .with_detail("zone wan has no interfaces"))
                 }
-                "firewall" => Ok(json!({ "echo": params })),
+                "firewall" | "network" => Ok(json!({ "echo": params })),
                 other => Ok(json!({ "method": other })),
             }
         })
@@ -807,6 +811,70 @@ async fn admin_changes_reach_the_agent_with_the_users_name() {
 }
 
 #[tokio::test]
+async fn network_changes_are_admin_only_and_reach_the_network_method() {
+    let h = harness("net-roles");
+    let any = |m: Method, uri: &'static str| (m, uri);
+    for who in ["operator", "viewer"] {
+        let (cookie, csrf) = login_as(&h.app, who).await;
+        let res = send(
+            &h.app,
+            Method::GET,
+            "/api/v1/network/config",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{who} reads");
+        for (m, uri) in [
+            any(Method::PUT, "/api/v1/network/config"),
+            any(Method::POST, "/api/v1/network/apply"),
+            any(Method::POST, "/api/v1/network/confirm"),
+            any(Method::POST, "/api/v1/network/rollback"),
+            any(Method::POST, "/api/v1/network/discard"),
+        ] {
+            let body = json!({ "id": "x", "interfaces": [] });
+            let res = send(
+                &h.app,
+                m.clone(),
+                uri,
+                Some(&cookie),
+                Some(&csrf),
+                Some(body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{who} {m} {uri}");
+        }
+    }
+    assert_eq!(
+        h.agent.calls_of("network").len(),
+        2,
+        "only the two reads got through"
+    );
+
+    let (cookie, csrf) = login_as(&h.app, "armzi").await;
+    let body = json!({ "interfaces": [{ "name": "eth1", "dhcp": true }] });
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/network/config",
+        Some(&cookie),
+        Some(&csrf),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let sent = h.agent.calls_of("network").pop().expect("a call");
+    assert_eq!(sent["op"], "save");
+    assert_eq!(sent["actor"], "armzi");
+    assert_eq!(sent["config"], body);
+    assert!(
+        h.agent.firewall_calls().is_empty(),
+        "the firewall was not touched"
+    );
+}
+
+#[tokio::test]
 async fn only_admins_may_change_the_firewall() {
     let h = harness("fw-roles");
     for who in ["operator", "viewer"] {
@@ -1073,7 +1141,10 @@ async fn the_users_page_data_has_the_role_table_the_server_enforces() {
             .map(|p| p.as_str().expect("str").to_owned())
             .collect()
     };
-    assert_eq!(perms("admin"), ["view", "firewall_write", "users_manage"]);
+    assert_eq!(
+        perms("admin"),
+        ["view", "firewall_write", "users_manage", "network_write"]
+    );
     assert_eq!(perms("operator"), ["view"]);
     assert_eq!(perms("viewer"), ["view"]);
     // No password hashes ever leave the server.
