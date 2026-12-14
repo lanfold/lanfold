@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lanfold — Sign in</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#fff;color:#0a0a0a;font-family:Geist,'IBM Plex Sans Thai',system-ui,sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
+a{color:#0a0a0a}a:hover{color:#525252}
+.mono{font-family:'Geist Mono',ui-monospace,monospace;font-size:13px}
+.card{border:1px solid #e5e5e5;border-radius:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid #e5e5e5;background:#fff;color:#0a0a0a;font:500 14px Geist,'IBM Plex Sans Thai',sans-serif;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.05);text-decoration:none;box-sizing:border-box;white-space:nowrap}
+.btn:hover{background:#f5f5f5;color:#0a0a0a}
+.btn-p{background:#171717;color:#fafafa;border-color:#171717}.btn-p:hover{background:#262626;color:#fafafa}
+.btn-d{background:#fff;color:#b91c1c;border-color:#fecaca}.btn-d:hover{background:#fef2f2;color:#b91c1c}
+.btn-sm{height:30px;padding:0 10px;font-size:13px}
+.badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;border:1px solid #e5e5e5;font-size:12px;font-weight:500;white-space:nowrap;background:#fff}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th{text-align:left;font-weight:500;color:#737373;height:38px;padding:0 14px;border-bottom:1px solid #e5e5e5;font-size:13px;white-space:nowrap}
+.t td{padding:9px 14px;border-bottom:1px solid #e5e5e5;vertical-align:middle}
+.t tbody tr:last-child td{border-bottom:0}
+.muted{color:#737373}
+.inp{height:34px;border:1px solid #e5e5e5;border-radius:8px;padding:0 10px;font:inherit;background:#fff;box-sizing:border-box;color:#0a0a0a;min-width:0}
+.bar{height:6px;border-radius:3px;background:#f0f0f0;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</helmet>
+<div style="min-height: 1000px; background: #fafafa; display: flex; align-items: center; justify-content: center; padding: 48px 16px; box-sizing: border-box">
+<div style="width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 20px; align-items: center">
+<div style="display: flex; align-items: center; gap: 10px"><div style="width: 36px; height: 36px; border-radius: 9px; background: #171717; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fafafa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01"></path><path d="M6 18h.01"></path></svg></div><span style="font-weight: 600; font-size: 18px">Lanfold</span></div>
+<form class="card" style="width: 100%; box-sizing: border-box; padding: 28px 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 6px; text-align: center"><h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Sign in</h1>
+<p style="margin: 0; color: #737373; font-size: 13px">gw-pi · <span class="mono" style="font-size: 12px">10.0.0.1:8080</span></p></div>
+<a class="btn" href="Main.dc.html" style="width: 100%; height: 38px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>Continue with Tailscale (krisana@)</a>
+<div style="display: flex; align-items: center; gap: 10px; color: #737373; font-size: 12px"><span style="flex: 1; height: 1px; background: #e5e5e5"></span>or<span style="flex: 1; height: 1px; background: #e5e5e5"></span></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="lu" style="font-size: 13px; font-weight: 500">Username</label><input id="lu" class="inp" value="krisana" style="width: 100%; height: 38px"></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="lpw" style="font-size: 13px; font-weight: 500">Password</label><input id="lpw" type="password" class="inp" style="width: 100%; height: 38px; border-color: #a3a3a3; box-shadow: 0 0 0 3px rgba(163,163,163,.25)"></div>
+<a class="btn btn-p" href="Main.dc.html" style="width: 100%; height: 38px">Sign in</a>
+</form>
+<p style="margin: 0; color: #737373; font-size: 12px; text-align: center; max-width: 320px; line-height: 1.6">Reachable only from LAN and Tailscale · 5 wrong passwords locks sign-in for 60 seconds</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

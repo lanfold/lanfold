@@ -1,0 +1,700 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-14T04:51:25Z"
+ },
+ "title": "Lanfold",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Fleet.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "Fleet",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Main.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 2140,
+   "title": "ภาพรวม",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Graphs.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 1830,
+   "title": "กราฟ Realtime",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Bandwidth.dc.html": {
+   "x": 4560,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "Bandwidth",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Routes.dc.html": {
+   "x": 6080,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "Routes & ARP",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Logs.dc.html": {
+   "x": 7600,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "System log",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Processes.dc.html": {
+   "x": 9120,
+   "y": 0,
+   "w": 1440,
+   "h": 1760,
+   "title": "Processes",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Sidebar.dc.html": {
+   "x": -340,
+   "y": 0,
+   "w": 240,
+   "h": 1700,
+   "title": "Sidebar (component)"
+  },
+  "Interfaces.dc.html": {
+   "x": 0,
+   "y": 2520,
+   "w": 1440,
+   "h": 1890,
+   "title": "Interfaces",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wan.dc.html": {
+   "x": 1520,
+   "y": 2520,
+   "w": 1440,
+   "h": 2560,
+   "title": "Multi-WAN",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Devices.dc.html": {
+   "x": 3040,
+   "y": 2520,
+   "w": 1440,
+   "h": 2080,
+   "title": "Devices",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wifi.dc.html": {
+   "x": 4560,
+   "y": 2520,
+   "w": 1440,
+   "h": 2220,
+   "title": "Wireless",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Guest.dc.html": {
+   "x": 6080,
+   "y": 2520,
+   "w": 1440,
+   "h": 2020,
+   "title": "Guest & VLAN",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Lan.dc.html": {
+   "x": 7600,
+   "y": 2520,
+   "w": 1440,
+   "h": 2420,
+   "title": "DHCP & DNS",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Ipv6.dc.html": {
+   "x": 9120,
+   "y": 2520,
+   "w": 1440,
+   "h": 1760,
+   "title": "IPv6",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Firewall.dc.html": {
+   "x": 10640,
+   "y": 2520,
+   "w": 1440,
+   "h": 1880,
+   "title": "Firewall",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Sqm.dc.html": {
+   "x": 12160,
+   "y": 2520,
+   "w": 1440,
+   "h": 1760,
+   "title": "SQM / QoS",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Diagnostics.dc.html": {
+   "x": 13680,
+   "y": 2520,
+   "w": 1440,
+   "h": 1760,
+   "title": "Diagnostics",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Tailscale.dc.html": {
+   "x": 0,
+   "y": 5460,
+   "w": 1440,
+   "h": 1780,
+   "title": "Tailscale",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Containers.dc.html": {
+   "x": 1520,
+   "y": 5460,
+   "w": 1440,
+   "h": 1760,
+   "title": "Containers",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Portal.dc.html": {
+   "x": 3040,
+   "y": 5460,
+   "w": 1440,
+   "h": 2070,
+   "title": "Captive portal (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Cloudflared.dc.html": {
+   "x": 4560,
+   "y": 5460,
+   "w": 1440,
+   "h": 2890,
+   "title": "Cloudflare Tunnel (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Adblock.dc.html": {
+   "x": 6080,
+   "y": 5460,
+   "w": 1440,
+   "h": 2050,
+   "title": "DNS filtering (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Vpn.dc.html": {
+   "x": 7600,
+   "y": 5460,
+   "w": 1440,
+   "h": 1760,
+   "title": "WireGuard VPN (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Ddns.dc.html": {
+   "x": 9120,
+   "y": 5460,
+   "w": 1440,
+   "h": 2090,
+   "title": "DDNS & UPnP (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Notify.dc.html": {
+   "x": 10640,
+   "y": 5460,
+   "w": 1440,
+   "h": 2110,
+   "title": "Notifications (plugin)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Settings.dc.html": {
+   "x": 0,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "System",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Backends.dc.html": {
+   "x": 1520,
+   "y": 8730,
+   "w": 1440,
+   "h": 1910,
+   "title": "Backends",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Admin.dc.html": {
+   "x": 3040,
+   "y": 8730,
+   "w": 1440,
+   "h": 2060,
+   "title": "Administration",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Users.dc.html": {
+   "x": 4560,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Users & roles",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Language.dc.html": {
+   "x": 6080,
+   "y": 8730,
+   "w": 1440,
+   "h": 2390,
+   "title": "ภาษา & รูปแบบ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Plugins.dc.html": {
+   "x": 7600,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Plugins",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "System.dc.html": {
+   "x": 9120,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Startup & Tasks",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Terminal.dc.html": {
+   "x": 10640,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Terminal",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Software.dc.html": {
+   "x": 12160,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Software",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Audit.dc.html": {
+   "x": 13680,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Audit log",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Backup.dc.html": {
+   "x": 15200,
+   "y": 8730,
+   "w": 1440,
+   "h": 1760,
+   "title": "Backup / Reboot",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard1.dc.html": {
+   "x": 0,
+   "y": 11500,
+   "w": 1440,
+   "h": 1340,
+   "title": "Setup wizard · 1 ภาษา & บัญชี",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard.dc.html": {
+   "x": 1520,
+   "y": 11500,
+   "w": 1440,
+   "h": 1310,
+   "title": "Setup wizard · 2 รูปแบบ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard3.dc.html": {
+   "x": 3040,
+   "y": 11500,
+   "w": 1440,
+   "h": 1490,
+   "title": "Setup wizard · 3 WAN",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard4.dc.html": {
+   "x": 4560,
+   "y": 11500,
+   "w": 1440,
+   "h": 1220,
+   "title": "Setup wizard · 4 LAN & WiFi",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard5.dc.html": {
+   "x": 6080,
+   "y": 11500,
+   "w": 1440,
+   "h": 1360,
+   "title": "Setup wizard · 5 เข้าจากข้างนอก",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Wizard6.dc.html": {
+   "x": 7600,
+   "y": 11500,
+   "w": 1440,
+   "h": 1070,
+   "title": "Setup wizard · 6 สรุป",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "FirstRun.dc.html": {
+   "x": 9120,
+   "y": 11500,
+   "w": 1440,
+   "h": 1760,
+   "title": "ภาพรวม · ครั้งแรก",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Login.dc.html": {
+   "x": 10640,
+   "y": 11500,
+   "w": 1440,
+   "h": 1000,
+   "title": "เข้าสู่ระบบ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Apply.dc.html": {
+   "x": 0,
+   "y": 13640,
+   "w": 1440,
+   "h": 1760,
+   "title": "Apply แบบมี rollback",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Palette.dc.html": {
+   "x": 1520,
+   "y": 13640,
+   "w": 1440,
+   "h": 2140,
+   "title": "Command palette (⌘K)",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "States.dc.html": {
+   "x": 3040,
+   "y": 13640,
+   "w": 1440,
+   "h": 2200,
+   "title": "สถานะผิดปกติ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Forms.dc.html": {
+   "x": 4560,
+   "y": 13640,
+   "w": 1440,
+   "h": 1760,
+   "title": "สถานะของฟอร์ม",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "BigTable.dc.html": {
+   "x": 6080,
+   "y": 13640,
+   "w": 1440,
+   "h": 1760,
+   "title": "Devices · ข้อมูลเยอะ",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "MainDark.dc.html": {
+   "x": 0,
+   "y": 16220,
+   "w": 1440,
+   "h": 2140,
+   "title": "ภาพรวม · dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DevicesDark.dc.html": {
+   "x": 1520,
+   "y": 16220,
+   "w": 1440,
+   "h": 2080,
+   "title": "Devices · dark",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SidebarDark.dc.html": {
+   "x": -340,
+   "y": 16220,
+   "w": 240,
+   "h": 1700,
+   "title": "Sidebar dark (component)"
+  },
+  "MainEn.dc.html": {
+   "x": 0,
+   "y": 18740,
+   "w": 1440,
+   "h": 2040,
+   "title": "Overview · English",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "DevicesEn.dc.html": {
+   "x": 1520,
+   "y": 18740,
+   "w": 1440,
+   "h": 2040,
+   "title": "Devices · English",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "LoginEn.dc.html": {
+   "x": 3040,
+   "y": 18740,
+   "w": 1440,
+   "h": 1000,
+   "title": "Sign in · English",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "MOverviewEn.dc.html": {
+   "x": 4560,
+   "y": 18740,
+   "w": 390,
+   "h": 844,
+   "title": "Mobile · Overview · English",
+   "is_interactive": true
+  },
+  "SidebarEn.dc.html": {
+   "x": -340,
+   "y": 18740,
+   "w": 240,
+   "h": 1700,
+   "title": "Sidebar English (component)"
+  },
+  "MOverview.dc.html": {
+   "x": 0,
+   "y": 21160,
+   "w": 390,
+   "h": 844,
+   "title": "มือถือ · ภาพรวม",
+   "is_interactive": true
+  },
+  "MDevices.dc.html": {
+   "x": 470,
+   "y": 21160,
+   "w": 390,
+   "h": 844,
+   "title": "มือถือ · อุปกรณ์",
+   "is_interactive": true
+  },
+  "MWan.dc.html": {
+   "x": 940,
+   "y": 21160,
+   "w": 390,
+   "h": 844,
+   "title": "มือถือ · WAN",
+   "is_interactive": true
+  },
+  "MAlerts.dc.html": {
+   "x": 1410,
+   "y": 21160,
+   "w": 390,
+   "h": 844,
+   "title": "มือถือ · แจ้งเตือน",
+   "is_interactive": true
+  },
+  "MMenu.dc.html": {
+   "x": 1880,
+   "y": 21160,
+   "w": 390,
+   "h": 844,
+   "title": "มือถือ · เมนู",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Fleet.dc.html",
+  "Graphs.dc.html",
+  "Bandwidth.dc.html",
+  "Routes.dc.html",
+  "Logs.dc.html",
+  "Processes.dc.html",
+  "Sidebar.dc.html",
+  "Interfaces.dc.html",
+  "Wan.dc.html",
+  "Devices.dc.html",
+  "Wifi.dc.html",
+  "Guest.dc.html",
+  "Lan.dc.html",
+  "Ipv6.dc.html",
+  "Firewall.dc.html",
+  "Sqm.dc.html",
+  "Diagnostics.dc.html",
+  "Tailscale.dc.html",
+  "Containers.dc.html",
+  "Portal.dc.html",
+  "Cloudflared.dc.html",
+  "Adblock.dc.html",
+  "Vpn.dc.html",
+  "Ddns.dc.html",
+  "Notify.dc.html",
+  "Settings.dc.html",
+  "Backends.dc.html",
+  "Admin.dc.html",
+  "Users.dc.html",
+  "Language.dc.html",
+  "Plugins.dc.html",
+  "System.dc.html",
+  "Terminal.dc.html",
+  "Software.dc.html",
+  "Audit.dc.html",
+  "Backup.dc.html",
+  "Wizard1.dc.html",
+  "Wizard.dc.html",
+  "Wizard3.dc.html",
+  "Wizard4.dc.html",
+  "Wizard5.dc.html",
+  "Wizard6.dc.html",
+  "FirstRun.dc.html",
+  "Login.dc.html",
+  "Apply.dc.html",
+  "Palette.dc.html",
+  "States.dc.html",
+  "Forms.dc.html",
+  "BigTable.dc.html",
+  "MainDark.dc.html",
+  "DevicesDark.dc.html",
+  "SidebarDark.dc.html",
+  "MainEn.dc.html",
+  "DevicesEn.dc.html",
+  "LoginEn.dc.html",
+  "MOverviewEn.dc.html",
+  "SidebarEn.dc.html",
+  "MOverview.dc.html",
+  "MDevices.dc.html",
+  "MWan.dc.html",
+  "MAlerts.dc.html",
+  "MMenu.dc.html"
+ ],
+ "notes": {
+  "row0": {
+   "x": 0,
+   "y": -260,
+   "text": "สถานะ",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row1": {
+   "x": 0,
+   "y": 2260,
+   "text": "เครือข่าย",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row2": {
+   "x": 0,
+   "y": 5200,
+   "text": "Services & Plugins",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row3": {
+   "x": 0,
+   "y": 8470,
+   "text": "ระบบ",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row4": {
+   "x": 0,
+   "y": 11240,
+   "text": "ครั้งแรก",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row5": {
+   "x": 0,
+   "y": 13380,
+   "text": "Flows & States",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row6": {
+   "x": 0,
+   "y": 15960,
+   "text": "Dark mode",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row7": {
+   "x": 0,
+   "y": 18480,
+   "text": "English",
+   "kind": "title1",
+   "maxW": 16000
+  },
+  "row8": {
+   "x": 0,
+   "y": 20900,
+   "text": "มือถือ (390 × 844)",
+   "kind": "title1",
+   "maxW": 16000
+  }
+ },
+ "designSystems": []
+}
