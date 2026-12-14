@@ -19,14 +19,24 @@ import { useMemo, useState } from "react";
 
 type Tab = "all" | "load" | "traffic" | "wireless" | "connections";
 type Range = "rt" | "1h" | "24h" | "7d";
-const IFACES = ["wlan1", "eth0", "tailscale0", "docker0"] as const;
 
-function toCsv(points: readonly MetricPoint[]): string {
-  const head = ["time", ...IFACES.flatMap((i) => [`${i}_rx_bps`, `${i}_tx_bps`]), "load1", "load5", "load15", "tcp", "udp", "other", "signal_dbm", "noise_dbm", "bitrate_mbit"];
+/** Interfaces that appear in the samples, in a stable order. */
+function interfacesIn(points: readonly MetricPoint[]): string[] {
+  return [...new Set(points.flatMap((p) => Object.keys(p.traffic)))].sort();
+}
+
+/** The interface that carried the most traffic (the first one when nothing moved yet). */
+function busiest(points: readonly MetricPoint[], ifaces: readonly string[]): string {
+  const total = (i: string) => points.reduce((sum, p) => sum + (p.traffic[i]?.rx ?? 0) + (p.traffic[i]?.tx ?? 0), 0);
+  return ifaces.reduce((best, i) => (total(i) > total(best) ? i : best), ifaces[0] ?? "");
+}
+
+function toCsv(points: readonly MetricPoint[], ifaces: readonly string[]): string {
+  const head = ["time", ...ifaces.flatMap((i) => [`${i}_rx_bps`, `${i}_tx_bps`]), "load1", "load5", "load15", "tcp", "udp", "other", "signal_dbm", "noise_dbm", "bitrate_mbit"];
   const lines = points.map((p) =>
     [
       new Date(p.t).toISOString(),
-      ...IFACES.flatMap((i) => [Math.round(p.traffic[i]?.rx ?? 0), Math.round(p.traffic[i]?.tx ?? 0)]),
+      ...ifaces.flatMap((i) => [Math.round(p.traffic[i]?.rx ?? 0), Math.round(p.traffic[i]?.tx ?? 0)]),
       ...p.load,
       p.conn.tcp,
       p.conn.udp,
@@ -44,7 +54,7 @@ export function GraphsPage() {
   const [tab, setTab] = useState<Tab>("all");
   const [range, setRange] = useState<Range>("rt");
   const [paused, setPaused] = useState(false);
-  const [iface, setIface] = useState<(typeof IFACES)[number]>("wlan1");
+  const [picked, setPicked] = useState<string | null>(null);
 
   const realtime = range === "rt";
   const stream = useMetricsStream(realtime, paused);
@@ -53,6 +63,11 @@ export function GraphsPage() {
     () => (realtime ? stream.points : (history.data ?? [])),
     [realtime, stream.points, history.data],
   );
+
+  const ifaces = useMemo(() => interfacesIn(points), [points]);
+  // Until the user picks one, show the busiest interface (decided once, when data first arrives).
+  if (picked === null && ifaces.length > 0) setPicked(busiest(points, ifaces));
+  const iface = picked !== null && ifaces.includes(picked) ? picked : (ifaces[0] ?? "");
 
   const show = (id: Exclude<Tab, "all">) => tab === "all" || tab === id;
 
@@ -88,7 +103,7 @@ export function GraphsPage() {
   const bits = (v: number) => formatBitrate(v, lang as Lang);
 
   const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(points)], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([toCsv(points, ifaces)], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = "lanfold-graphs.csv";
@@ -102,8 +117,8 @@ export function GraphsPage() {
         <Section
           title={t("graphs.tab.traffic")}
           actions={
-            <ToggleGroup type="single" variant="outline" size="sm" value={iface} onValueChange={(v) => v && setIface(v as typeof iface)} aria-label={t("graphs.traffic_iface")}>
-              {IFACES.map((i) => (
+            <ToggleGroup type="single" variant="outline" size="sm" value={iface} onValueChange={(v) => v && setPicked(v)} aria-label={t("graphs.traffic_iface")}>
+              {ifaces.map((i) => (
                 <ToggleGroupItem key={i} value={i} className="font-mono">
                   {i}
                 </ToggleGroupItem>
