@@ -1,5 +1,6 @@
 [package]
 name = "lanfold"
+default-run = "lanfold"
 description = "LuCI-style web control panel for Linux routers, gateways and container hosts, on any distro."
 version.workspace = true
 edition.workspace = true
