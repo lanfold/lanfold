@@ -159,6 +159,13 @@ Security properties that are in place and tested (`crates/lanfold-web/tests/http
 - Sessions, the login limiter and the last hour of metrics are in memory: a restart signs everyone out and empties the
   graphs. The 24 h / 7 d graph ranges show whatever the agent still holds. The audit log is a JSON-lines file for now;
   SQLite (users, sessions, audit, metrics) comes later.
-- Roles: only `admin` may change the firewall. Reading is open to every signed-in user.
+- Roles (`Role::permissions()` is the one table used for enforcement and shown on the Users page):
+  `admin` may view, change the firewall and manage users; `operator` and `viewer` may only view.
+- Users page (admin): add a user, change a role, reset a password, remove a user. Role changes,
+  resets and removals sign that user out at once (sessions are checked against the users file on
+  every request). The last administrator cannot be demoted or removed, and nobody can remove
+  themselves. Everyone can change their own password from the sidebar (other sessions are signed out).
+  API: `GET/POST /api/v1/users`, `PUT/DELETE /api/v1/users/{name}`, `PUT /api/v1/session/password`.
+  Invites, 2FA and API tokens are not built yet.
 - Logs, storage and service status come from `journalctl`, `df` and `systemctl`; on a machine without them those
   parts of the pages are empty.

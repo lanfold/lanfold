@@ -817,28 +817,35 @@ export interface FleetState {
   templates: FleetTemplate[];
 }
 
-export interface SystemUser {
-  id: string;
-  username: string;
-  role: "Admin" | "Operator" | "Viewer";
-  two_factor: string;
-  last_login: string;
-}
+// ───────── users and roles (mirrors lanfold-proto's api.rs) ─────────
 
-export interface ApiToken {
-  id: string;
+export type Role = "admin" | "operator" | "viewer";
+export type Permission = "view" | "firewall_write" | "users_manage";
+
+export interface UserSummary {
   name: string;
-  scope: string;
-  created: string;
-  last_used: string;
+  role: Role;
+  /** ISO time of the last sign-in; null if never. */
+  last_login: string | null;
+  /** The signed-in user's own account. */
+  is_self: boolean;
 }
 
-export interface UsersState {
-  users: SystemUser[];
-  tailscale_identity: boolean;
-  force_2fa_admin: boolean;
-  session_timeout: string;
-  tokens: ApiToken[];
+export interface RolePermissions {
+  role: Role;
+  permissions: Permission[];
+}
+
+export interface UsersView {
+  users: UserSummary[];
+  roles: RolePermissions[];
+}
+
+/** `POST /users` */
+export interface NewUserBody {
+  name: string;
+  role: Role;
+  password: string;
 }
 
 export interface InstalledPlugin {

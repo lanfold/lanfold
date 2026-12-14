@@ -1,358 +1,323 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, KeyRound, Plus, Trash2, UserPlus } from "lucide-react";
-import { deleteJson, postJson, putJson } from "@/api/client.ts";
+import { ApiFailure, deleteJson, postJson, putJson } from "@/api/client.ts";
 import { usersQuery } from "@/api/queries.ts";
-import type { UsersState } from "@/api/types.ts";
-import { QueryState } from "@/components/QueryState.tsx";
-import { FormRow, FormSwitch, Savebar } from "@/components/form.tsx";
+import type { NewUserBody, Permission, Role, UserSummary, UsersView } from "@/api/types.ts";
 import { PageHeader, Section } from "@/components/page.tsx";
+import { QueryState } from "@/components/QueryState.tsx";
 import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table.tsx";
-import { useI18n } from "@/i18n/index.tsx";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table.tsx";
+import { useI18n, type MessageKey } from "@/i18n/index.tsx";
+import { formatDateTime } from "@/lib/format.ts";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, KeyRound, Minus, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 
-const ROLE_MATRIX = [
-  { perm: "View status & graphs", admin: true, operator: true, viewer: true },
-  { perm: "Edit LAN / Wi-Fi / Firewall", admin: true, operator: true, viewer: false },
-  { perm: "Run diagnostics & Terminal", admin: true, operator: true, viewer: false },
-  { perm: "Manage users, tokens & Fleet", admin: true, operator: false, viewer: false },
-];
+const ROLES: Role[] = ["admin", "operator", "viewer"];
+const PERMISSIONS: Permission[] = ["view", "firewall_write", "users_manage"];
+const MIN_PASSWORD = 8;
+
+const roleKey = (r: Role): MessageKey => `users.role.${r}`;
+const permKey = (p: Permission): MessageKey => `users.perm.${p}`;
 
 export function UsersPage() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const qc = useQueryClient();
-  const q = useQuery(usersQuery);
+  const query = useQuery(usersQuery);
+  const [adding, setAdding] = useState(false);
+  const [resetting, setResetting] = useState<UserSummary | null>(null);
+  const [removing, setRemoving] = useState<UserSummary | null>(null);
+  const { tDynamic } = useI18n();
 
-  const [draft, setDraft] = useState<UsersState | null>(null);
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteUser, setInviteUser] = useState("");
-  const [inviteRole, setInviteRole] = useState<"Admin" | "Operator" | "Viewer">("Operator");
-
-  const [tokenOpen, setTokenOpen] = useState(false);
-  const [tokenName, setTokenName] = useState("");
-  const [tokenScope, setTokenScope] = useState("read:status");
-
-  const s = draft ?? q.data;
-  const dirty = draft !== null;
-
-  const updateDraft = (fn: (cur: UsersState) => UsersState) => {
-    setDraft((prev) => {
-      const base = prev ?? q.data;
-      return base ? fn(base) : prev;
-    });
+  const fail = (e: unknown) => {
+    if (e instanceof ApiFailure && e.body) {
+      toast.error(tDynamic(e.body.message_key, e.body.params), e.body.detail ? { description: e.body.detail } : {});
+    } else {
+      toast.error(t("error.network"));
+    }
+  };
+  const done = (view: UsersView, message: MessageKey) => {
+    qc.setQueryData(usersQuery.queryKey, view);
+    toast.success(t(message));
   };
 
-  const saveMut = useMutation({
-    mutationFn: (body: UsersState) => putJson<UsersState>("/users", body),
-    onSuccess: (next) => {
-      qc.setQueryData(usersQuery.queryKey, next);
-      setDraft(null);
-    },
-  });
-
-  const inviteMut = useMutation({
-    mutationFn: (body: { username: string; role: "Admin" | "Operator" | "Viewer" }) =>
-      postJson<UsersState>("/users/invite", body),
-    onSuccess: (next) => {
-      qc.setQueryData(usersQuery.queryKey, next);
-      setInviteOpen(false);
-      setInviteUser("");
-    },
-  });
-
-  const deleteUserMut = useMutation({
-    mutationFn: (id: string) => deleteJson<UsersState>(`/users/item/${id}`),
-    onSuccess: (next) => qc.setQueryData(usersQuery.queryKey, next),
-  });
-
-  const createTokenMut = useMutation({
-    mutationFn: (body: { name: string; scope: string }) =>
-      postJson<UsersState>("/users/tokens", body),
-    onSuccess: (next) => {
-      qc.setQueryData(usersQuery.queryKey, next);
-      setTokenOpen(false);
-      setTokenName("");
-    },
-  });
-
-  const revokeTokenMut = useMutation({
-    mutationFn: (id: string) => deleteJson<UsersState>(`/users/tokens/${id}`),
-    onSuccess: (next) => qc.setQueryData(usersQuery.queryKey, next),
+  const setRole = useMutation({
+    mutationFn: (a: { name: string; role: Role }) => putJson<UsersView>(`/users/${encodeURIComponent(a.name)}`, { role: a.role }),
+    onSuccess: (v) => done(v, "users.changed"),
+    onError: fail,
   });
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         title={t("nav.users")}
         subtitle={t("users.subtitle")}
         actions={
-          <Button size="sm" onClick={() => setInviteOpen(true)}>
-            <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-            {t("users.inviteUser")}
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <Plus />
+            {t("users.addUser")}
           </Button>
         }
       />
-
-      <QueryState query={q} skeleton={420}>
-        {() =>
-          s ? (
-            <>
-              <Section title={t("users.usersTable")} flush>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("users.colUsername")}</TableHead>
-                      <TableHead>{t("users.colRole")}</TableHead>
-                      <TableHead>{t("users.col2fa")}</TableHead>
-                      <TableHead>{t("users.colLastLogin")}</TableHead>
-                      <TableHead className="text-right">{t("common.actions")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {s.users.map((u) => (
-                      <TableRow key={u.id}>
-                        <TableCell className="font-mono text-sm font-medium">{u.username}</TableCell>
-                        <TableCell>
-                          <Badge variant={u.role === "Admin" ? "default" : "secondary"}>{u.role}</Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{u.two_factor}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{u.last_login}</TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={deleteUserMut.isPending || u.username === "krisana"}
-                            onClick={() => deleteUserMut.mutate(u.id)}
-                            aria-label={t("common.delete")}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
+      <QueryState query={query}>
+        {(view) => (
+          <div className="flex flex-col gap-4">
+            <Section title={t("users.usersTable")} flush>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("users.colUsername")}</TableHead>
+                    <TableHead>{t("users.colRole")}</TableHead>
+                    <TableHead>{t("users.colLastLogin")}</TableHead>
+                    <TableHead className="text-right">
+                      <span className="sr-only">{t("common.actions")}</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {view.users.map((u) => (
+                    <TableRow key={u.name} data-testid={`user-${u.name}`}>
+                      <TableCell className="font-medium">
+                        {u.name}
+                        {u.is_self ? (
+                          <Badge variant="outline" className="ml-2">
+                            {t("users.you")}
+                          </Badge>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        <Select value={u.role} disabled={u.is_self || setRole.isPending} onValueChange={(role) => setRole.mutate({ name: u.name, role: role as Role })}>
+                          <SelectTrigger aria-label={`${t("users.colRole")} ${u.name}`} className="w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ROLES.map((r) => (
+                              <SelectItem key={r} value={r}>
+                                {t(roleKey(r))}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">{u.last_login ? formatDateTime(u.last_login, lang) : t("users.never")}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex gap-1">
+                          <Button type="button" variant="outline" size="icon-sm" aria-label={t("users.resetPasswordFor", { name: u.name })} onClick={() => setResetting(u)}>
+                            <KeyRound />
                           </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Section>
-
-              <div className="grid gap-6 lg:grid-cols-2">
-                <Section title={t("users.rolesMatrix")} flush>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("users.colPermission")}</TableHead>
-                        <TableHead className="text-center">Admin</TableHead>
-                        <TableHead className="text-center">Operator</TableHead>
-                        <TableHead className="text-center">Viewer</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {ROLE_MATRIX.map((r) => (
-                        <TableRow key={r.perm}>
-                          <TableCell className="text-xs">{r.perm}</TableCell>
-                          <TableCell className="text-center">
-                            {r.admin ? <Check className="mx-auto h-3.5 w-3.5 text-emerald-500" /> : "—"}
-                          </TableCell>
-                          <TableCell className="text-center">
-                            {r.operator ? <Check className="mx-auto h-3.5 w-3.5 text-emerald-500" /> : "—"}
-                          </TableCell>
-                          <TableCell className="text-center">
-                            {r.viewer ? <Check className="mx-auto h-3.5 w-3.5 text-emerald-500" /> : "—"}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Section>
-
-                <Section title={t("users.loginMethods")}>
-                  <div className="py-1">
-                    <FormRow label={t("users.tailscaleIdentity")} hint={t("users.tailscaleIdentityHint")}>
-                      <FormSwitch
-                        label={t("users.tailscaleIdentity")}
-                        checked={s.tailscale_identity}
-                        onChange={(v) => updateDraft((cur) => ({ ...cur, tailscale_identity: v }))}
-                      />
-                    </FormRow>
-                    <FormRow label={t("users.force2faAdmin")}>
-                      <FormSwitch
-                        label={t("users.force2faAdmin")}
-                        checked={s.force_2fa_admin}
-                        onChange={(v) => updateDraft((cur) => ({ ...cur, force_2fa_admin: v }))}
-                      />
-                    </FormRow>
-                    <FormRow label={t("users.sessionTimeout")} htmlFor="users-session-timeout">
-                      <select
-                        id="users-session-timeout"
-                        value={s.session_timeout}
-                        onChange={(e) =>
-                          updateDraft((cur) => ({ ...cur, session_timeout: e.target.value }))
-                        }
-                        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                      >
-                        <option value="1h">1 hour</option>
-                        <option value="8h">8 hours</option>
-                        <option value="24h">24 hours</option>
-                        <option value="7d">7 days</option>
-                      </select>
-                    </FormRow>
-                  </div>
-                </Section>
-              </div>
-
-              <Section
-                title={t("users.apiTokens")}
-                flush
-                actions={
-                  <Button variant="outline" size="sm" onClick={() => setTokenOpen(true)}>
-                    <Plus className="mr-1.5 h-3.5 w-3.5" />
-                    {t("users.createToken")}
-                  </Button>
-                }
-              >
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("users.tokenName")}</TableHead>
-                      <TableHead>{t("users.tokenScope")}</TableHead>
-                      <TableHead>{t("users.tokenCreated")}</TableHead>
-                      <TableHead>{t("users.tokenLastUsed")}</TableHead>
-                      <TableHead className="text-right">{t("common.actions")}</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {s.tokens.map((tok) => (
-                      <TableRow key={tok.id}>
-                        <TableCell className="flex items-center gap-2 font-mono text-xs font-medium">
-                          <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
-                          {tok.name}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {tok.scope}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{tok.created}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{tok.last_used}</TableCell>
-                        <TableCell className="text-right">
                           <Button
+                            type="button"
                             variant="outline"
-                            size="sm"
-                            disabled={revokeTokenMut.isPending}
-                            onClick={() => revokeTokenMut.mutate(tok.id)}
+                            size="icon-sm"
+                            disabled={u.is_self}
+                            aria-label={t("users.removeUser", { name: u.name })}
+                            onClick={() => setRemoving(u)}
                           >
-                            {t("users.revoke")}
+                            <Trash2 />
                           </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Section>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Section>
 
-              <Savebar
-                unapplied={0}
-                dirty={dirty}
-                saving={saveMut.isPending}
-                applying={false}
-                onSave={() => saveMut.mutate(s)}
-                onSaveAndApply={() => saveMut.mutate(s)}
-                onReset={() => setDraft(null)}
-              />
-            </>
-          ) : null
-        }
+            <Section title={t("users.rolesMatrix")} desc={t("users.rolesNote")} flush>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("users.colPermission")}</TableHead>
+                    {view.roles.map((r) => (
+                      <TableHead key={r.role} className="text-center">
+                        {t(roleKey(r.role))}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {PERMISSIONS.map((p) => (
+                    <TableRow key={p}>
+                      <TableCell>{t(permKey(p))}</TableCell>
+                      {view.roles.map((r) => {
+                        const allowed = r.permissions.includes(p);
+                        return (
+                          <TableCell key={r.role} className="text-center" data-testid={`perm-${r.role}-${p}`}>
+                            {allowed ? <Check className="mx-auto size-4" aria-label={t("users.allowed")} /> : <Minus className="mx-auto size-4 text-muted-foreground" aria-label={t("users.notAllowed")} />}
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Section>
+          </div>
+        )}
       </QueryState>
 
-      <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("users.inviteUser")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <FormRow label={t("users.colUsername")} htmlFor="invite-username">
-              <Input
-                id="invite-username"
-                value={inviteUser}
-                onChange={(e) => setInviteUser(e.target.value)}
-                placeholder="ops-tech"
-              />
-            </FormRow>
-            <FormRow label={t("users.colRole")} htmlFor="invite-role">
-              <select
-                id="invite-role"
-                value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value as "Admin" | "Operator" | "Viewer")}
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="Admin">Admin</option>
-                <option value="Operator">Operator</option>
-                <option value="Viewer">Viewer</option>
-              </select>
-            </FormRow>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setInviteOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              disabled={!inviteUser.trim() || inviteMut.isPending}
-              onClick={() => inviteMut.mutate({ username: inviteUser, role: inviteRole })}
-            >
-              {t("users.inviteUser")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {adding ? <AddUserDialog onClose={() => setAdding(false)} onDone={(v) => done(v, "users.added")} onError={fail} /> : null}
+      {resetting ? <ResetDialog user={resetting} onClose={() => setResetting(null)} onDone={(v) => done(v, "users.passwordReset")} onError={fail} /> : null}
+      {removing ? <RemoveDialog user={removing} onClose={() => setRemoving(null)} onDone={(v) => done(v, "users.removed")} onError={fail} /> : null}
+    </>
+  );
+}
 
-      <Dialog open={tokenOpen} onOpenChange={setTokenOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("users.createToken")}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <FormRow label={t("users.tokenName")} htmlFor="token-name">
-              <Input
-                id="token-name"
-                value={tokenName}
-                onChange={(e) => setTokenName(e.target.value)}
-                placeholder="prometheus-exporter"
-              />
-            </FormRow>
-            <FormRow label={t("users.tokenScope")} htmlFor="token-scope">
-              <Input
-                id="token-scope"
-                value={tokenScope}
-                onChange={(e) => setTokenScope(e.target.value)}
-              />
-            </FormRow>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setTokenOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              disabled={!tokenName.trim() || createTokenMut.isPending}
-              onClick={() => createTokenMut.mutate({ name: tokenName, scope: tokenScope })}
-            >
-              {t("users.createToken")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+interface DialogProps {
+  onClose: () => void;
+  onDone: (v: UsersView) => void;
+  onError: (e: unknown) => void;
+}
+
+/** Password and repeat-password fields; `valid` says whether the pair can be submitted. */
+function usePasswordPair() {
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  return { password, setPassword, repeat, setRepeat, valid: password.length >= MIN_PASSWORD && password === repeat, mismatch: repeat !== "" && password !== repeat };
+}
+
+function PasswordFields(props: { pair: ReturnType<typeof usePasswordPair>; idPrefix: string }) {
+  const { t } = useI18n();
+  const { pair } = props;
+  return (
+    <>
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        {t("users.password")}
+        <Input id={`${props.idPrefix}-password`} type="password" autoComplete="new-password" value={pair.password} onChange={(e) => pair.setPassword(e.target.value)} aria-describedby={`${props.idPrefix}-hint`} />
+        <span id={`${props.idPrefix}-hint`} className="text-xs font-normal text-muted-foreground">
+          {t("users.passwordHint")}
+        </span>
+      </label>
+      <label className="flex flex-col gap-1 text-sm font-medium">
+        {t("users.passwordRepeat")}
+        <Input id={`${props.idPrefix}-repeat`} type="password" autoComplete="new-password" value={pair.repeat} onChange={(e) => pair.setRepeat(e.target.value)} aria-invalid={pair.mismatch} />
+        {pair.mismatch ? <span className="text-xs font-normal text-destructive">{t("users.passwordMismatch")}</span> : null}
+      </label>
+    </>
+  );
+}
+
+function AddUserDialog(props: DialogProps) {
+  const { t } = useI18n();
+  const [name, setName] = useState("");
+  const [role, setRole] = useState<Role>("viewer");
+  const pair = usePasswordPair();
+  const nameOk = /^[A-Za-z0-9._@-]{1,64}$/.test(name);
+  const create = useMutation({
+    mutationFn: (body: NewUserBody) => postJson<UsersView>("/users", body),
+    onSuccess: (v) => {
+      props.onDone(v);
+      props.onClose();
+    },
+    onError: props.onError,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("users.addUser")}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            {t("users.colUsername")}
+            <Input id="new-user-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" aria-invalid={name !== "" && !nameOk} aria-describedby="new-user-name-hint" />
+            <span id="new-user-name-hint" className="text-xs font-normal text-muted-foreground">
+              {t("users.nameHint")}
+            </span>
+          </label>
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            {t("users.colRole")}
+            <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+              <SelectTrigger id="new-user-role" aria-label={t("users.colRole")} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {t(roleKey(r))}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <PasswordFields pair={pair} idPrefix="new-user" />
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="button" disabled={!nameOk || !pair.valid || create.isPending} onClick={() => create.mutate({ name, role, password: pair.password })}>
+            {t("users.addUser")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ResetDialog(props: DialogProps & { user: UserSummary }) {
+  const { t } = useI18n();
+  const pair = usePasswordPair();
+  const reset = useMutation({
+    mutationFn: () => putJson<UsersView>(`/users/${encodeURIComponent(props.user.name)}`, { password: pair.password }),
+    onSuccess: (v) => {
+      props.onDone(v);
+      props.onClose();
+    },
+    onError: props.onError,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("users.resetPasswordFor", { name: props.user.name })}</DialogTitle>
+          <DialogDescription>{t("users.resetPasswordDesc", { name: props.user.name })}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <PasswordFields pair={pair} idPrefix="reset" />
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="button" disabled={!pair.valid || reset.isPending} onClick={() => reset.mutate()}>
+            {t("users.resetPassword")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RemoveDialog(props: DialogProps & { user: UserSummary }) {
+  const { t } = useI18n();
+  const remove = useMutation({
+    mutationFn: () => deleteJson<UsersView>(`/users/${encodeURIComponent(props.user.name)}`),
+    onSuccess: (v) => {
+      props.onDone(v);
+      props.onClose();
+    },
+    onError: props.onError,
+  });
+  return (
+    <Dialog open onOpenChange={(o) => !o && props.onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("users.removeTitle", { name: props.user.name })}</DialogTitle>
+          <DialogDescription>{t("users.removeDesc", { name: props.user.name })}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={props.onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="button" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            {t("users.remove")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

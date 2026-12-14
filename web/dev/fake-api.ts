@@ -1,4 +1,4 @@
-import type { ApplyHandle } from "../src/api/types.ts";
+import type { ApplyHandle, UsersView } from "../src/api/types.ts";
 // Dev-only stand-in for lanfold-web's /api/v1 until the Rust server exists.
 // Registered with `apply: "serve"`, so `vite build` never includes it.
 //
@@ -29,6 +29,7 @@ import {
   saveFirewall,
   type FakeError,
 } from "./fake-firewall.ts";
+import { changeOwnPassword, changeUser, createUser, getUsersView, removeUser, resetFakeUsers } from "./fake-users.ts";
 import {
   flushArp,
   getBandwidth,
@@ -86,18 +87,12 @@ import {
 import {
   addFleetMachine,
   addPluginSource,
-  createApiToken,
-  deleteUser,
   fleetAction,
   getAudit,
   getFleet,
   getPlugins,
-  getUsers,
   installPlugin,
-  inviteUser,
   putAuditSettings,
-  putUsers,
-  revokeApiToken,
   rollbackAuditSnapshot,
   togglePlugin,
   uninstallPlugin,
@@ -340,6 +335,12 @@ export function fakeApi(): Plugin {
 
         // Public: login options and the session endpoint itself.
         if (path === "/login-options" && method === "GET") return sendJson(res, 200, loginOptions());
+        // Dev-only hook for the users tests: start over (a separate hook from the firewall's, so
+        // test files running side by side never reset each other).
+        if (path === "/users/dev" && method === "POST") {
+          resetFakeUsers();
+          return sendJson(res, 200, { ok: true });
+        }
         // Dev-only hook for the end-to-end tests: reset the fake firewall or shorten its confirmation window.
         if (path === "/firewall/dev" && method === "POST") {
           const body = (await readJson(req).catch(() => null)) as { windowS?: number; reset?: boolean } | null;
@@ -540,26 +541,13 @@ export function fakeApi(): Plugin {
             const body = (await readJson(req).catch(() => null)) as Parameters<typeof fleetAction>[0] | null;
             return body ? sendJson(res, 200, fleetAction(body)) : notFound();
           }
-          if (path === "/users" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof putUsers>[0] | null;
-            return body ? sendJson(res, 200, putUsers(body)) : notFound();
-          }
-          if (path === "/users/invite" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof inviteUser>[0] | null;
-            return body ? sendJson(res, 200, inviteUser(body)) : notFound();
-          }
-          if (path.startsWith("/users/item/") && method === "DELETE") {
-            const id = path.slice("/users/item/".length);
-            return sendJson(res, 200, deleteUser(id));
-          }
-          if (path === "/users/tokens" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof createApiToken>[0] | null;
-            return body ? sendJson(res, 200, createApiToken(body)) : notFound();
-          }
-          if (path.startsWith("/users/tokens/") && method === "DELETE") {
-            const id = path.slice("/users/tokens/".length);
-            return sendJson(res, 200, revokeApiToken(id));
-          }
+          const usersReply = (r: UsersView | { ok: true } | FakeError) =>
+            "status" in r ? sendJson(res, r.status, r.body) : sendJson(res, 200, r);
+          if (path === "/users" && method === "POST") return usersReply(createUser(await readJson(req).catch(() => null)));
+          const um = /^\/users\/([^/]+)$/.exec(path);
+          if (um && method === "PUT") return usersReply(changeUser(decodeURIComponent(um[1] ?? ""), await readJson(req).catch(() => null)));
+          if (um && method === "DELETE") return usersReply(removeUser(decodeURIComponent(um[1] ?? "")));
+          if (path === "/session/password" && method === "PUT") return usersReply(changeOwnPassword(await readJson(req).catch(() => null)));
           if (path === "/plugins/toggle" && method === "POST") {
             const body = (await readJson(req).catch(() => null)) as { id?: string; enabled?: boolean } | null;
             return body?.id ? sendJson(res, 200, togglePlugin(body.id, Boolean(body.enabled))) : notFound();
@@ -626,7 +614,7 @@ export function fakeApi(): Plugin {
           "/system/software": getSoftware,
           "/system/backup": getBackup,
           "/fleet": getFleet,
-          "/users": getUsers,
+          "/users": getUsersView,
           "/plugins": getPlugins,
           "/audit": getAudit,
         };

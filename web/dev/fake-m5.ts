@@ -2,7 +2,6 @@ import type {
   AuditState,
   FleetState,
   PluginsState,
-  UsersState,
 } from "../src/api/types.ts";
 
 const fleetState: FleetState = {
@@ -139,51 +138,6 @@ const fleetState: FleetState = {
       machines: 1,
       updated: "19d ago",
       diff_summary: "VLAN 10/20/30, Tailscale subnet router",
-    },
-  ],
-};
-
-let usersState: UsersState = {
-  users: [
-    {
-      id: "u-1",
-      username: "krisana",
-      role: "Admin",
-      two_factor: "TOTP",
-      last_login: "14m ago",
-    },
-    {
-      id: "u-2",
-      username: "armzi",
-      role: "Operator",
-      two_factor: "None",
-      last_login: "2h ago",
-    },
-    {
-      id: "u-3",
-      username: "guest-viewer",
-      role: "Viewer",
-      two_factor: "None",
-      last_login: "5d ago",
-    },
-  ],
-  tailscale_identity: true,
-  force_2fa_admin: true,
-  session_timeout: "8h",
-  tokens: [
-    {
-      id: "tok-1",
-      name: "ha-bridge",
-      scope: "read:status, write:devices",
-      created: "2026-01-12",
-      last_used: "3m ago",
-    },
-    {
-      id: "tok-2",
-      name: "telegram-bot",
-      scope: "read:alerts",
-      created: "2026-02-04",
-      last_used: "1h ago",
     },
   ],
 };
@@ -499,53 +453,6 @@ export function fleetAction(body: { action: string; ids?: string[]; template?: s
     }
   }
   return getFleet();
-}
-
-export function getUsers(): UsersState {
-  return structuredClone(usersState);
-}
-
-export function putUsers(body: Partial<UsersState>): UsersState {
-  usersState = { ...usersState, ...body };
-  return getUsers();
-}
-
-export function inviteUser(body: { username: string; role: "Admin" | "Operator" | "Viewer" }): UsersState {
-  const username = body.username.trim();
-  if (username) {
-    usersState.users.push({
-      id: `u-${Date.now()}`,
-      username,
-      role: body.role,
-      two_factor: "Pending",
-      last_login: "never",
-    });
-  }
-  return getUsers();
-}
-
-export function deleteUser(id: string): UsersState {
-  usersState.users = usersState.users.filter((u) => u.id !== id);
-  return getUsers();
-}
-
-export function createApiToken(body: { name: string; scope: string }): UsersState {
-  const name = body.name.trim();
-  if (name) {
-    usersState.tokens.push({
-      id: `tok-${Date.now()}`,
-      name,
-      scope: body.scope || "read:status",
-      created: "2026-12-14",
-      last_used: "never",
-    });
-  }
-  return getUsers();
-}
-
-export function revokeApiToken(id: string): UsersState {
-  usersState.tokens = usersState.tokens.filter((t) => t.id !== id);
-  return getUsers();
 }
 
 export function getPlugins(): PluginsState {

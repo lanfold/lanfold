@@ -25,7 +25,7 @@ import type {
   StartupState,
   SystemSettingsState,
   TerminalState,
-  UsersState,
+  UsersView,
   WanState,
   WifiState,
   LogRange,
@@ -230,7 +230,7 @@ export const fleetQuery = queryOptions({
 
 export const usersQuery = queryOptions({
   queryKey: ["users"],
-  queryFn: ({ signal }) => getJson<UsersState>("/users", signal),
+  queryFn: ({ signal }) => getJson<UsersView>("/users", signal),
 });
 
 export const pluginsQuery = queryOptions({

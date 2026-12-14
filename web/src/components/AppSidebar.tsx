@@ -2,6 +2,7 @@ import { deleteJson, setCsrfToken } from "@/api/client.ts";
 import { hostQuery, sessionQuery } from "@/api/queries.ts";
 import { queryClient } from "@/lib/query-client.ts";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar.tsx";
+import { ChangePasswordDialog } from "@/components/ChangePasswordDialog.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import {
   Sidebar,
@@ -21,7 +22,7 @@ import { useI18n } from "@/i18n/index.tsx";
 import { NAV, NAV_GROUPS } from "@/nav.ts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { LogOut, Search, Server } from "lucide-react";
+import { KeyRound, LogOut, Search, Server } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 
 export function AppSidebar() {
@@ -41,6 +42,7 @@ export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { setOpenMobile } = useSidebar();
   const [filter, setFilter] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
   const needle = useDeferredValue(filter.trim().toLowerCase());
 
   const items = NAV.filter((i) => !i.hidden && (!needle || t(i.label).toLowerCase().includes(needle)));
@@ -123,11 +125,15 @@ export function AppSidebar() {
               {user ? `${t(`shell.role.${user.role}`)} · ${t(`shell.via.${user.via}`)}` : "\u00a0"}
             </span>
           </div>
+          <Button variant="ghost" size="icon" aria-label={t("account.changePassword")} onClick={() => setChangingPassword(true)}>
+            <KeyRound />
+          </Button>
           <Button variant="ghost" size="icon" aria-label={t("shell.logout")} disabled={logout.isPending} onClick={() => logout.mutate()}>
             <LogOut />
           </Button>
         </div>
       </SidebarFooter>
+      {changingPassword ? <ChangePasswordDialog onClose={() => setChangingPassword(false)} /> : null}
     </Sidebar>
   );
 }
