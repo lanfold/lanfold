@@ -9,7 +9,8 @@ import type {
   BandwidthState,
   DevicesState,
   DiagnosticsState,
-  FirewallState,
+  FirewallView,
+  PlanEntry,
   FleetState,
   GuestState,
   HostSummary,
@@ -123,15 +124,18 @@ export const lanQuery = queryOptions({
   queryFn: ({ signal }) => getJson<LanState>("/lan", signal),
 });
 
-export const firewallQuery = queryOptions({
+/** Polls faster while an apply waits for confirmation, so the countdown and an automatic rollback show up. */
+export const firewallConfigQuery = queryOptions({
   queryKey: ["firewall"],
-  queryFn: ({ signal }) => getJson<FirewallState>("/firewall", signal),
+  queryFn: ({ signal }) => getJson<FirewallView>("/firewall/config", signal),
+  refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
 });
 
-export const firewallRulesetQuery = queryOptions({
-  queryKey: ["firewall-ruleset"],
-  queryFn: ({ signal }) => getJson<{ ruleset: string }>("/firewall/ruleset", signal),
+export const firewallPlanQuery = queryOptions({
+  queryKey: ["firewall-plan"],
+  queryFn: ({ signal }) => getJson<PlanEntry[]>("/firewall/plan", signal),
   enabled: false,
+  gcTime: 0,
 });
 
 export const bandwidthQuery = (range: BandwidthState["range"], wan: string) =>

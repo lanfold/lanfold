@@ -1,4 +1,4 @@
-import type { FirewallState, LanState } from "../src/api/types.ts";
+import type { LanState } from "../src/api/types.ts";
 
 const initialLan = (): LanState => ({
   backend: "dnsmasq",
@@ -50,48 +50,7 @@ const initialLan = (): LanState => ({
   },
 });
 
-const initialFirewall = (): FirewallState => ({
-  unapplied: 0,
-  defaults: {
-    syn_flood: true,
-    drop_invalid: true,
-    input: "reject",
-    output: "accept",
-    forward: "reject",
-    backend: "nftables (table inet lanfold)",
-  },
-  status: {
-    nftables_active: true,
-    total_rules: 47,
-    dropped_today: 1284,
-    conntrack_used: 213,
-    conntrack_max: 65536,
-    docker_forward_policy: "DROP (DOCKER-USER)",
-  },
-  zones: [
-    { id: "z-lan", name: "lan", forwardings: ["wan"], input: "accept", output: "accept", forward: "accept", masquerading: false, mss_clamping: false, covered: "eth0" },
-    { id: "z-wan", name: "wan", forwardings: ["REJECT"], input: "reject", output: "accept", forward: "reject", masquerading: true, mss_clamping: true, covered: "wlan1" },
-    { id: "z-ts", name: "vpn", forwardings: ["lan", "wan"], input: "accept", output: "accept", forward: "accept", masquerading: true, mss_clamping: false, covered: "tailscale0" },
-    { id: "z-dk", name: "docker", forwardings: ["wan"], input: "accept", output: "accept", forward: "accept", masquerading: true, mss_clamping: false, covered: "docker0 (DOCKER-USER)" },
-  ],
-  traffic_rules: [
-    { id: "tr-1", name: "Allow-DHCP-Renew", match: "IPv4 UDP wan:67 → Pi:68", action: "accept", enabled: true },
-    { id: "tr-2", name: "Allow-Ping", match: "ICMP echo-request from wan", action: "accept", enabled: true },
-    { id: "tr-3", name: "Block-Panel-From-WAN", match: "TCP wan → Pi:8080,9443,19999,22", action: "drop", enabled: true },
-    { id: "tr-4", name: "Allow-Tailscale-UDP", match: "UDP wan → Pi:41641", action: "accept", enabled: true },
-    { id: "tr-5", name: "Docker-LAN-Forward", match: "forward lan ⇄ wan (DOCKER-USER)", action: "accept", enabled: true },
-  ],
-  port_forwards: [
-    { id: "pf-1", name: "nas-web", match: "TCP tailscale:8443", target: "10.0.0.20:443", enabled: false },
-  ],
-  nat_rules: [
-    { id: "nr-1", name: "Masquerade-WAN", outbound_zone: "wan", source: "10.0.0.0/24", target: "MASQUERADE", enabled: true },
-  ],
-  custom_rules: "# Additional nftables statements (inet lanfold)\n# add rule inet lanfold input tcp dport 9100 drop\n",
-});
-
 let lanState: LanState = initialLan();
-let firewallState: FirewallState = initialFirewall();
 
 export function getLan(): LanState {
   return lanState;
@@ -111,50 +70,4 @@ export function saveLan(next: LanState, apply: boolean): LanState {
 export function resetLan(): LanState {
   lanState = { ...initialLan(), unapplied: 0 };
   return lanState;
-}
-
-export function getFirewall(): FirewallState {
-  return firewallState;
-}
-
-export function saveFirewall(next: FirewallState, apply: boolean): FirewallState {
-  firewallState = {
-    ...next,
-    unapplied: apply ? 0 : next.unapplied + 1,
-  };
-  return firewallState;
-}
-
-export function resetFirewall(): FirewallState {
-  firewallState = initialFirewall();
-  return firewallState;
-}
-
-export function getFirewallRuleset(): { ruleset: string } {
-  return {
-    ruleset: `table inet lanfold {
-  chain input {
-    type filter hook input priority filter; policy ${firewallState.defaults.input};
-    ct state invalid drop
-    ct state established,related accept
-    iif "lo" accept
-    iif "eth0" accept
-    iif "tailscale0" accept
-    udp dport 68 accept comment "Allow-DHCP-Renew"
-    icmp type echo-request accept comment "Allow-Ping"
-    udp dport 41641 accept comment "Allow-Tailscale-UDP"
-    tcp dport { 8080, 9443, 19999, 22 } iif "wlan1" drop comment "Block-Panel-From-WAN"
-  }
-  chain forward {
-    type filter hook forward priority filter; policy ${firewallState.defaults.forward};
-    ct state established,related accept
-    iif "eth0" oif "wlan1" accept
-    iif "tailscale0" oif { "eth0", "wlan1" } accept
-  }
-  chain postrouting {
-    type nat hook postrouting priority srcnat; policy accept;
-    oif "wlan1" masquerade
-  }
-}`,
-  };
 }

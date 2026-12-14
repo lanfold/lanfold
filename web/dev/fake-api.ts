@@ -1,3 +1,4 @@
+import type { ApplyHandle } from "../src/api/types.ts";
 // Dev-only stand-in for lanfold-web's /api/v1 until the Rust server exists.
 // Registered with `apply: "serve"`, so `vite build` never includes it.
 //
@@ -13,14 +14,21 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import {
-  getFirewall,
-  getFirewallRuleset,
   getLan,
-  resetFirewall,
   resetLan,
-  saveFirewall,
   saveLan,
 } from "./fake-network.ts";
+import {
+  applyFirewall,
+  configureFakeFirewall,
+  confirmFirewall,
+  discardFirewall,
+  getFirewallView,
+  planFirewall,
+  rollbackFirewall,
+  saveFirewall,
+  type FakeError,
+} from "./fake-firewall.ts";
 import {
   flushArp,
   getBandwidth,
@@ -336,6 +344,12 @@ export function fakeApi(): Plugin {
 
         // Public: login options and the session endpoint itself.
         if (path === "/login-options" && method === "GET") return sendJson(res, 200, loginOptions());
+        // Dev-only hook for the end-to-end tests: reset the fake firewall or shorten its confirmation window.
+        if (path === "/firewall/dev" && method === "POST") {
+          const body = (await readJson(req).catch(() => null)) as { windowS?: number; reset?: boolean } | null;
+          configureFakeFirewall(body ?? {});
+          return sendJson(res, 200, { ok: true });
+        }
         if (path === "/session" && ["GET", "POST", "DELETE"].includes(method)) {
           if (method !== "GET" && method !== "POST" && !hasCsrf(req)) {
             return sendJson(res, 403, { code: "csrf", message_key: "error.csrf" });
@@ -365,16 +379,17 @@ export function fakeApi(): Plugin {
           if (path === "/lan/reset" && method === "POST") {
             return sendJson(res, 200, resetLan());
           }
-          if (path === "/firewall" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveFirewall>[0] | null;
-            return body ? sendJson(res, 200, saveFirewall(body, false)) : notFound();
+          const reply = (r: { ok: true } | ApplyHandle | FakeError) =>
+            "status" in r ? sendJson(res, r.status, r.body) : sendJson(res, 200, r);
+          if (path === "/firewall/config" && method === "PUT") {
+            return reply(saveFirewall(await readJson(req).catch(() => null)));
           }
-          if (path === "/firewall/apply" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveFirewall>[0] | null;
-            return sendJson(res, 200, saveFirewall(body ?? getFirewall(), true));
-          }
-          if (path === "/firewall/reset" && method === "POST") {
-            return sendJson(res, 200, resetFirewall());
+          if (path === "/firewall/apply" && method === "POST") return reply(applyFirewall());
+          if (path === "/firewall/discard" && method === "POST") return reply(discardFirewall());
+          if ((path === "/firewall/confirm" || path === "/firewall/rollback") && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
+            const id = typeof body?.id === "string" ? body.id : "";
+            return reply(path === "/firewall/confirm" ? confirmFirewall(id) : rollbackFirewall(id));
           }
           if (path === "/routes/flush-arp" && method === "POST") {
             return sendJson(res, 200, flushArp());
@@ -607,8 +622,8 @@ export function fakeApi(): Plugin {
           "/logs": () => logs(url),
           "/processes": processes,
           "/lan": getLan,
-          "/firewall": getFirewall,
-          "/firewall/ruleset": getFirewallRuleset,
+          "/firewall/config": getFirewallView,
+          "/firewall/plan": planFirewall,
           "/bandwidth": () => getBandwidth(url.searchParams.get("range") ?? "today", url.searchParams.get("wan") ?? "all"),
           "/routes": getRoutes,
           "/devices": getDevices,

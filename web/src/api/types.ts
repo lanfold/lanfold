@@ -244,68 +244,106 @@ export interface LanState {
   };
 }
 
-export type FirewallPolicy = "accept" | "reject" | "drop";
+// ───────── firewall (mirrors crates/lanfold-proto/src/firewall.rs) ─────────
 
-export interface FirewallZone {
-  id: string;
-  name: "lan" | "wan" | "vpn" | "docker";
-  forwardings: ("lan" | "wan" | "vpn" | "docker" | "REJECT")[];
-  input: FirewallPolicy;
-  output: FirewallPolicy;
-  forward: FirewallPolicy;
-  masquerading: boolean;
-  mss_clamping: boolean;
-  covered: string;
+export type FwPolicy = "accept" | "reject" | "drop";
+export type FwFamily = "any" | "v4" | "v6";
+export type FwProto = "any" | "tcp" | "udp" | "icmp";
+
+/** `22` is `{from: 22, to: 22}`. */
+export interface FwPortRange {
+  from: number;
+  to: number;
 }
 
-export interface FirewallTrafficRule {
+export interface FwZone {
   id: string;
   name: string;
-  match: string;
-  action: FirewallPolicy;
-  enabled: boolean;
+  interfaces: string[];
+  input: FwPolicy;
+  output: FwPolicy;
+  forward: FwPolicy;
+  /** Names of zones this zone may send traffic to. */
+  forwardings: string[];
+  masquerade: boolean;
+  mss_clamp: boolean;
 }
 
-export interface FirewallPortForward {
+export interface FwRule {
   id: string;
   name: string;
-  match: string;
-  target: string;
   enabled: boolean;
+  action: FwPolicy;
+  family?: FwFamily;
+  proto?: FwProto;
+  /** Absent = from any zone. */
+  src_zone?: string;
+  /** Absent = to the router itself. */
+  dst_zone?: string;
+  src?: string;
+  dst?: string;
+  dst_ports?: FwPortRange[];
 }
 
-export interface FirewallNatRule {
+export interface FwPortForward {
   id: string;
   name: string;
-  outbound_zone: string;
-  source: string;
-  target: string;
   enabled: boolean;
+  proto: "tcp" | "udp";
+  from_zone: string;
+  ext_ports: FwPortRange;
+  to_addr: string;
+  to_port: number;
 }
 
-export interface FirewallState {
-  unapplied: number;
+export interface FwNatRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  out_zone: string;
+  source?: string;
+  action: "masquerade" | { snat: string };
+}
+
+export interface FirewallConfig {
   defaults: {
     syn_flood: boolean;
     drop_invalid: boolean;
-    input: FirewallPolicy;
-    output: FirewallPolicy;
-    forward: FirewallPolicy;
-    backend: string;
+    input: FwPolicy;
+    output: FwPolicy;
+    forward: FwPolicy;
   };
-  status: {
-    nftables_active: boolean;
-    total_rules: number;
-    dropped_today: number;
-    conntrack_used: number;
-    conntrack_max: number;
-    docker_forward_policy: string;
-  };
-  zones: FirewallZone[];
-  traffic_rules: FirewallTrafficRule[];
-  port_forwards: FirewallPortForward[];
-  nat_rules: FirewallNatRule[];
-  custom_rules: string;
+  zones: FwZone[];
+  rules: FwRule[];
+  port_forwards: FwPortForward[];
+  nat: FwNatRule[];
+  custom: string;
+}
+
+/** An apply waiting for the user to confirm it. */
+export interface ApplyWaiting {
+  id: string;
+  remaining_s: number;
+  categories: string[];
+}
+
+export interface FirewallView {
+  /** Applied and confirmed; null until the first confirmed apply. */
+  current: FirewallConfig | null;
+  /** Saved, not applied. */
+  pending: FirewallConfig | null;
+  waiting: ApplyWaiting | null;
+}
+
+export interface ApplyHandle {
+  id: string;
+  confirm_within_s: number;
+  categories: string[];
+}
+
+export interface PlanEntry {
+  category: string;
+  lines: string[];
 }
 
 export interface BandwidthDeviceUsage {
