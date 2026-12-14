@@ -10,6 +10,8 @@ homepage.workspace = true
 readme = "../../README.md"
 keywords = ["linux", "platform", "detection", "networking", "router"]
 categories = ["os::linux-apis", "network-programming"]
+# The fixture tests read ../../fixtures, which is not part of the package.
+exclude = ["tests/"]
 
 [dependencies]
 serde.workspace = true
