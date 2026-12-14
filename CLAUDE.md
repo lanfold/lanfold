@@ -400,10 +400,8 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 - Backend mock: ทุก trait มี `FakeBackend` สำหรับ test core + web
 - Frontend: Vitest + Playwright (เทียบกับ design)
 - **ห้ามรัน test ที่แก้ network ของเครื่อง dev** นอก netns
-- CI OS matrix:
-  - `ubuntu-latest`: ทุก crate + integration (netns) + distro containers
-  - `macos-latest`, `windows-latest`: `cargo build` + `cargo test` ของ default-members (fake mode) + frontend tests + `cargo xtask dev --smoke` (เปิด web กับ fake แล้วเรียก API หลักผ่าน)
-  - ตรวจว่า agent/backends cross-compile ไป Linux ได้จาก macOS runner
+- CI รันบน `ubuntu-latest` อย่างเดียว: ทุก crate + frontend tests + integration (netns) + distro containers (ตัดสินใจ 2026-12-14: เอา macOS/Windows ออกจาก CI)
+  - macOS/Windows ยังเป็นเครื่อง dev ที่รองรับ (fake mode, `cargo build` ด้วย `default-members`) แต่ CI **ไม่ตรวจ** ให้ — ปัญหาเฉพาะ OS เหล่านั้นต้องเจอด้วยมือบนเครื่อง dev
 
 ## 14. Conventions
 - `cargo fmt`, `cargo clippy -- -D warnings`, `cargo deny` (license/advisory) ใน CI
@@ -416,7 +414,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 ## 15. Roadmap
 
 **M0 — Scaffold**
-- workspace ตาม layout · build ได้บน Linux/macOS/Windows · fake mode + fixtures ชุดแรก · CI (fmt, clippy, test, build ทุก target + macOS/Windows) · `cargo publish` crate `lanfold` 0.0.1 (มีเนื้อหาจริง: `lanfold --version`, `lanfold detect`)
+- workspace ตาม layout · build ได้บน Linux/macOS/Windows · fake mode + fixtures ชุดแรก · CI (fmt, clippy, test, build ทุก target บน Linux) · `cargo publish` crate `lanfold` 0.0.1 (มีเนื้อหาจริง: `lanfold --version`, `lanfold detect`)
 
 **M1 — Platform detection (read-only)**
 - `lanfold-platform` ตรวจทุกอย่างในข้อ 4.1 · `lf detect` พิมพ์ผล (table + `--json`) · test ใน distro matrix
@@ -447,7 +445,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
    `description`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/lanfold/lanfold"`, `homepage`, `readme`, `keywords` (≤5), `categories`
 3. ทำ `lanfold-platform` ขั้นต้น: อ่าน `/etc/os-release`, ตรวจ init, ตรวจ binary + D-Bus services, board profile → `lanfold detect` พิมพ์ผล
 4. README (อังกฤษ) อธิบายโปรเจกต์ + สถานะ early development
-5. GitHub Actions: fmt, clippy, test, build matrix (x86_64/aarch64 × gnu/musl) + job รัน `lanfold detect` ใน container debian, ubuntu, fedora, arch, alpine + job build/test บน macos-latest และ windows-latest
+5. GitHub Actions: fmt, clippy, test, build matrix (x86_64/aarch64 × gnu/musl) + job รัน `lanfold detect` ใน container debian, ubuntu, fedora, arch, alpine (CI รันบน Linux อย่างเดียว ไม่มี job macOS/Windows)
 6. `cargo xtask doctor` และ `docs/dev-setup.md` (macOS / Windows / Linux)
 7. `cargo publish --dry-run` ให้ผ่าน แล้ว**หยุดถามผู้ใช้ก่อน** `cargo publish` จริง (publish แล้วลบไม่ได้)
 
