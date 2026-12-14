@@ -1,0 +1,51 @@
+name: Release
+
+# Publishes the crates.io set when a version tag is pushed. Authentication is
+# crates.io trusted publishing (OIDC): no registry token is stored anywhere.
+# The `crates-io` environment requires a reviewer and only accepts `v*` tags.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: publish to crates.io
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write # OIDC token for crates.io trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # No build cache here on purpose: a poisoned cache must not reach a release.
+      - name: Tag must match the crate version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "lanfold") | .version')"
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::tag ${TAG} does not match crate version ${version}"
+            exit 1
+          fi
+      - run: cargo test --locked --workspace
+      # Published together, dependencies first; keep in sync with ci.yml.
+      - run: cargo publish --dry-run --locked -p lanfold-platform -p lanfold-cli -p lanfold
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked -p lanfold-platform -p lanfold-cli -p lanfold
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

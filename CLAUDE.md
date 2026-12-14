@@ -185,6 +185,7 @@ lanfold/
 ```
 - crates.io ไม่รับ crate ที่ depend กับ crate ที่ไม่ได้ publish → crate ที่ `lanfold` ใช้ต้อง publish ด้วย (ตัดสินใจ 2026-12-14): ตอนนี้ publish ได้คือ `lanfold`, `lanfold-cli`, `lanfold-platform` · `lanfold-plugin-sdk` publish เมื่อ protocol นิ่ง (plugin repo ต้องใช้) · ตัวอื่น `publish = false` จนกว่า `lanfold` จะ depend ถึง
 - เวลา publish ต้อง publish ทุก crate ที่เกี่ยวพร้อมกันด้วยเวอร์ชันเดียวกัน (`cargo publish -p lanfold-platform -p lanfold-cli -p lanfold`) · CI รัน `--dry-run` ทุก PR
+- Release = push tag `vX.Y.Z` (ตรงกับ `workspace.package.version`) → `.github/workflows/release.yml` → environment `crates-io` (ต้องมีคนอนุมัติ, รับเฉพาะ tag `v*`) → **crates.io trusted publishing (OIDC)** ไม่มี token เก็บไว้ที่ไหน · tag `v*` สร้าง/แก้/ลบได้เฉพาะ admin (ruleset `release-tags`) · ห้ามใส่ build cache ใน release job · crate ใหม่ที่เพิ่มเข้าชุด publish: ครั้งแรกต้อง publish มือด้วย token แล้วตั้ง trusted publisher ใน crates.io (crates.io ยังไม่มี pending publisher)
 - backend แต่ละตัวเปิด/ปิดด้วย cargo feature ได้ (default = ทั้งหมด)
 
 ### Stack
