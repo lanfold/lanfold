@@ -32,6 +32,36 @@ test.describe("interfaces addressing @desktop", () => {
     await expect(configure(page, "eth0")).toBeVisible();
   });
 
+  test("it cannot be saved without DHCP or an address", async ({ page }) => {
+    await open(page);
+    await configure(page, "eth0").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Static addresses").fill("");
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await expect(dialog.getByText("Turn DHCP on or enter at least one address")).toBeVisible();
+    await dialog.getByLabel("Static addresses").fill("10.0.0.5/24");
+    await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  });
+
+  test("it warns when the interface carries the connection to the panel", async ({ page }) => {
+    await signIn(page);
+    await page.goto("/interfaces");
+    const here = await page.evaluate(() => window.location.hostname);
+    await page.route("**/api/v1/interfaces", async (route) => {
+      const res = await route.fetch();
+      const list = (await res.json()) as { device: string; ipv4: string[] }[];
+      const eth = list.find((i) => i.device === "eth0");
+      if (eth) eth.ipv4 = [`${here}/24`];
+      await route.fulfill({ response: res, json: list });
+    });
+    await page.reload();
+    await configure(page, "eth0").click();
+    await expect(page.getByRole("dialog").getByText("You are reaching this panel through this interface")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await configure(page, "wlan1").click();
+    await expect(page.getByText("You are reaching this panel through this interface")).toHaveCount(0);
+  });
+
   test("a bad gateway is refused with the server's reason and nothing is saved", async ({ page }) => {
     await open(page);
     await configure(page, "eth0").click();

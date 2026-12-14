@@ -10,10 +10,10 @@ import { useI18n } from "@/i18n/index.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert.tsx";
+import { AlertTriangle } from "lucide-react";
 import { ConfirmBanner, PlanDialog } from "../firewall/apply.tsx";
-
-/** One entry per line, or separated by commas or spaces. */
-const words = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
+import { canSave, carriesPanel, words } from "./model.ts";
 
 /** The addressing Lanfold would manage for `device`, as the user last saved it (pending wins over applied). */
 export const configOf = (view: NetworkView | undefined, device: string): NetworkInterfaceConfig | undefined =>
@@ -171,11 +171,17 @@ export function ConfigureDialog(props: {
           <DialogTitle>{t("interfaces.configure.title", { name: iface.device })}</DialogTitle>
           <DialogDescription>{t("interfaces.configure.desc")}</DialogDescription>
         </DialogHeader>
+        {carriesPanel(iface, window.location.hostname) ? (
+          <Alert variant="warning" role="note">
+            <AlertTriangle />
+            <AlertDescription>{t("interfaces.configure.carries_panel")}</AlertDescription>
+          </Alert>
+        ) : null}
         <div>
           <FormRow label={t("interfaces.configure.dhcp")} hint={t("interfaces.configure.dhcp_hint")}>
             <FormSwitch checked={dhcp} onChange={setDhcp} label={t("interfaces.configure.dhcp")} />
           </FormRow>
-          <FormRow label={t("interfaces.configure.addresses")} htmlFor="net-addresses" hint={t("interfaces.configure.addresses_hint")}>
+          <FormRow label={t("interfaces.configure.addresses")} htmlFor="net-addresses" hint={t(canSave(dhcp, addresses) ? "interfaces.configure.addresses_hint" : "interfaces.configure.need_one")}>
             <Textarea id="net-addresses" rows={3} className="font-mono" value={addresses} onChange={(e) => setAddresses(e.target.value)} />
           </FormRow>
           <FormRow label={t("interfaces.configure.gateway")} htmlFor="net-gateway">
@@ -197,7 +203,7 @@ export function ConfigureDialog(props: {
           <Button type="button" variant="outline" onClick={props.onClose}>
             {t("common.cancel")}
           </Button>
-          <Button type="button" disabled={props.saving} onClick={() => void done(props.onSave(build()))}>
+          <Button type="button" disabled={props.saving || !canSave(dhcp, addresses)} onClick={() => void done(props.onSave(build()))}>
             {t("savebar.save")}
           </Button>
         </DialogFooter>

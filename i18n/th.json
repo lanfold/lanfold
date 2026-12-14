@@ -959,5 +959,7 @@
   "interfaces.lanfold_managed": "ที่อยู่ตั้งโดย Lanfold",
   "interfaces.toast.rolled_back_auto": "ไม่ได้ยืนยันทันเวลา จึงย้อนเครือข่ายกลับแล้ว",
   "interfaces.toast.rolled_back_user": "ย้อนเครือข่ายกลับแล้ว",
-  "users.perm.network_write": "เปลี่ยนที่อยู่ของ interface"
+  "users.perm.network_write": "เปลี่ยนที่อยู่ของ interface",
+  "interfaces.configure.carries_panel": "คุณเข้าหน้านี้ผ่าน interface นี้ การเปลี่ยนผิดอาจตัดการเชื่อมต่อ ถ้ายืนยันไม่ทัน ระบบจะย้อนกลับเอง",
+  "interfaces.configure.need_one": "เปิด DHCP หรือกรอกที่อยู่อย่างน้อยหนึ่งค่า เช่น 192.168.1.1/24"
 }

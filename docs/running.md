@@ -118,6 +118,14 @@ confirm and rollback act on every pending category at once, the firewall's inclu
   confirmation window is the safety net, and it only helps if the change keeps you connected or you
   can wait for the automatic rollback.
 - Tested with real networkd by `tests/e2e/networkd.sh` (CI job `networkd`).
+- The dialog warns when the interface carries your connection to the panel (the page was loaded
+  through one of its addresses).
+- Seen once on a Raspberry Pi 3 (Ubuntu 24.04, systemd 255, netplan-managed `eth0` on a Windows ICS
+  network): applying a file for another interface was followed in the same second by networkd
+  reconfiguring `eth0`, which lost its DHCP lease and came back with a different address, so the
+  panel was unreachable and the change was rolled back at the next boot. The Pi was also logging
+  under-voltage, and the same sequence in a container (systemd 255, DHCP on a veth) did not
+  reconfigure the unrelated link, so the cause is not established.
 - Not yet: IPv6 router advertisements and DHCPv6 settings, bridges/VLANs/bonds, Wi-Fi, NetworkManager
   and netplan backends. Operators cannot change addressing yet (`network_write` is admin-only).
 

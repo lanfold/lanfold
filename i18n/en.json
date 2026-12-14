@@ -959,5 +959,7 @@
   "interfaces.lanfold_managed": "Addressing set by Lanfold",
   "interfaces.toast.rolled_back_auto": "It was not confirmed in time, so the network was rolled back",
   "interfaces.toast.rolled_back_user": "The network was rolled back",
-  "users.perm.network_write": "Change interface addressing"
+  "users.perm.network_write": "Change interface addressing",
+  "interfaces.configure.carries_panel": "You are reaching this panel through this interface. A wrong change can cut the connection; if you cannot confirm in time, the change is rolled back by itself.",
+  "interfaces.configure.need_one": "Turn DHCP on or enter at least one address, for example 192.168.1.1/24."
 }
