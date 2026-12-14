@@ -63,6 +63,17 @@ describe("defaultConfig", () => {
     expect(ports).toEqual(expect.arrayContaining([22, 8080]));
   });
 
+  it("keeps a WAN link alive: DHCP renewals, DHCPv6 and the ICMPv6 that IPv6 neighbour discovery needs", () => {
+    const rule = (name: string) => cfg.rules.find((r) => r.name === name);
+    expect(rule("Allow-DHCP-Renew")).toMatchObject({ src_zone: "wan", proto: "udp", family: "v4", action: "accept", enabled: true });
+    expect(rule("Allow-DHCP-Renew")?.dst_ports).toEqual([{ from: 68, to: 68 }]);
+    expect(rule("Allow-DHCPv6")).toMatchObject({ src_zone: "wan", proto: "udp", family: "v6", src: "fe80::/10", action: "accept" });
+    expect(rule("Allow-DHCPv6")?.dst_ports).toEqual([{ from: 546, to: 546 }]);
+    expect(rule("Allow-ICMPv6")).toMatchObject({ src_zone: "wan", proto: "icmp", family: "v6", action: "accept" });
+    // None of them is a hole in the router itself: they only ever apply to traffic to this machine.
+    expect(cfg.rules.every((r) => r.dst_zone === undefined)).toBe(true);
+  });
+
   it("is internally consistent", () => {
     const names = cfg.zones.map((z) => z.name);
     expect(new Set(names).size).toBe(names.length);

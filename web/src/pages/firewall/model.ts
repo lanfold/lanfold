@@ -1,4 +1,4 @@
-import type { FirewallConfig, FwPortRange, FwZone, InterfaceView } from "@/api/types.ts";
+import type { FirewallConfig, FwPortRange, FwRule, FwZone, InterfaceView } from "@/api/types.ts";
 
 /** `"22, 80, 8000-8100"` to ranges. Empty text is no ports; anything malformed is `null`. */
 export function parsePorts(text: string): FwPortRange[] | null {
@@ -66,19 +66,28 @@ export function defaultConfig(interfaces: readonly InterfaceView[], panelPort: n
     masquerade: true,
     mss_clamp: true,
   };
-  const keep = (name: string, port: number) => ({
+  const wanRule = (name: string, rule: Partial<FwRule>): FwRule => ({
     id: newId("r"),
     name,
     enabled: true,
-    action: "accept" as const,
-    proto: "tcp" as const,
+    action: "accept",
     src_zone: "wan",
-    dst_ports: [{ from: port, to: port }],
+    ...rule,
   });
+  const keep = (name: string, port: number) => wanRule(name, { proto: "tcp", dst_ports: [{ from: port, to: port }] });
   return {
     defaults: { syn_flood: true, drop_invalid: true, input: "reject", output: "accept", forward: "reject" },
     zones: [lan, wan],
-    rules: [keep("Allow-SSH", 22), keep("Allow-Panel", panelPort)],
+    rules: [
+      keep("Allow-SSH", 22),
+      keep("Allow-Panel", panelPort),
+      // What a WAN link needs to keep working even though everything else from it is refused:
+      // DHCP lease renewals, and IPv6's neighbour discovery and router advertisements (ICMPv6)
+      // plus the DHCPv6 client. Without these an IPv6 uplink stops after its neighbour cache expires.
+      wanRule("Allow-DHCP-Renew", { proto: "udp", family: "v4", dst_ports: [{ from: 68, to: 68 }] }),
+      wanRule("Allow-DHCPv6", { proto: "udp", family: "v6", src: "fe80::/10", dst_ports: [{ from: 546, to: 546 }] }),
+      wanRule("Allow-ICMPv6", { proto: "icmp", family: "v6" }),
+    ],
     port_forwards: [],
     nat: [],
     custom: "",
