@@ -84,6 +84,19 @@ jobs:
           tool: cargo-deny
       - run: cargo deny check
 
+  # crates.io rejects crates whose dependencies are unpublished, so the
+  # published set is packaged and verified together.
+  publish-dry-run:
+    name: cargo publish --dry-run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: cargo publish --dry-run --locked -p lanfold-platform -p lanfold-cli -p lanfold
+
   build-linux:
     name: build ${{ matrix.target }}
     strategy:

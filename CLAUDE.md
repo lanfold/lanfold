@@ -153,7 +153,7 @@ pub trait NetworkBackend: Send + Sync {
 lanfold/
 ├─ Cargo.toml                 # workspace
 ├─ crates/
-│  ├─ lanfold/                # bin หลัก (crate เดียวที่ publish ขึ้น crates.io)
+│  ├─ lanfold/                # bin หลัก (publish ขึ้น crates.io)
 │  ├─ lanfold-core/           # model, desired state, diff/plan, validation, apply/rollback engine
 │  ├─ lanfold-platform/       # detection + backend traits + capabilities
 │  ├─ lanfold-backend-nm/     # NetworkManager
@@ -183,7 +183,8 @@ lanfold/
 ├─ docs/
 └─ .github/workflows/
 ```
-- crate ภายใน workspace ทั้งหมดตั้ง `publish = false` ยกเว้น `crates/lanfold` และ `crates/lanfold-plugin-sdk` (publish ทีหลังเมื่อ protocol นิ่ง)
+- crates.io ไม่รับ crate ที่ depend กับ crate ที่ไม่ได้ publish → crate ที่ `lanfold` ใช้ต้อง publish ด้วย (ตัดสินใจ 2026-12-14): ตอนนี้ publish ได้คือ `lanfold`, `lanfold-cli`, `lanfold-platform` · `lanfold-plugin-sdk` publish เมื่อ protocol นิ่ง (plugin repo ต้องใช้) · ตัวอื่น `publish = false` จนกว่า `lanfold` จะ depend ถึง
+- เวลา publish ต้อง publish ทุก crate ที่เกี่ยวพร้อมกันด้วยเวอร์ชันเดียวกัน (`cargo publish -p lanfold-platform -p lanfold-cli -p lanfold`) · CI รัน `--dry-run` ทุก PR
 - backend แต่ละตัวเปิด/ปิดด้วย cargo feature ได้ (default = ทั้งหมด)
 
 ### Stack
@@ -440,7 +441,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 
 ## 16. งานแรกที่ต้องทำตอนนี้
 
-1. สร้าง workspace ตามข้อ 5 (crate ว่างที่ compile ได้ + `publish = false` ทุกตัวยกเว้น `lanfold`) · ตั้ง `default-members`, `cfg(target_os = "linux")`, `.gitattributes`, `rust-toolchain.toml` และ `xtask` ตามข้อ 12.5 ให้ `cargo build` ผ่านบน macOS / Windows ตั้งแต่ commit แรก
+1. สร้าง workspace ตามข้อ 5 (crate ว่างที่ compile ได้ + `publish = false` ทุกตัวยกเว้นที่ระบุในข้อ 5) · ตั้ง `default-members`, `cfg(target_os = "linux")`, `.gitattributes`, `rust-toolchain.toml` และ `xtask` ตามข้อ 12.5 ให้ `cargo build` ผ่านบน macOS / Windows ตั้งแต่ commit แรก
 2. `crates/lanfold/Cargo.toml` ใส่ metadata ครบสำหรับ crates.io:
    `description`, `license = "MIT OR Apache-2.0"`, `repository = "https://github.com/lanfold/lanfold"`, `homepage`, `readme`, `keywords` (≤5), `categories`
 3. ทำ `lanfold-platform` ขั้นต้น: อ่าน `/etc/os-release`, ตรวจ init, ตรวจ binary + D-Bus services, board profile → `lanfold detect` พิมพ์ผล
