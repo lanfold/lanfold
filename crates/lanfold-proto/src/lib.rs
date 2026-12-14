@@ -5,5 +5,6 @@
 //! agent socket.
 
 pub mod api;
+pub mod firewall;
 pub mod rpc;
 pub mod time;

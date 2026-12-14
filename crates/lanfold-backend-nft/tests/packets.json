@@ -1,0 +1,13 @@
+{
+  "defaults": { "syn_flood": false, "drop_invalid": true, "input": "reject", "output": "accept", "forward": "reject" },
+  "zones": [
+    { "id": "z-lan", "name": "lan", "interfaces": ["eth1"], "input": "accept", "output": "accept", "forward": "reject", "forwardings": ["wan"], "masquerade": false, "mss_clamp": false },
+    { "id": "z-wan", "name": "wan", "interfaces": ["eth0"], "input": "reject", "output": "accept", "forward": "reject", "forwardings": [], "masquerade": true, "mss_clamp": true }
+  ],
+  "rules": [
+    { "id": "r-ssh", "name": "Allow-SSH-from-WAN", "enabled": true, "action": "accept", "proto": "tcp", "src_zone": "wan", "dst_ports": [{ "from": 22, "to": 22 }] }
+  ],
+  "port_forwards": [
+    { "id": "p1", "name": "lan-web", "enabled": true, "proto": "tcp", "from_zone": "wan", "ext_ports": { "from": 8443, "to": 8443 }, "to_addr": "10.1.0.2", "to_port": 443 }
+  ]
+}

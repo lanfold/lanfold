@@ -550,6 +550,12 @@ version = "0.0.1"
 [[package]]
 name = "lanfold-backend-nft"
 version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-proto",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "lanfold-backend-nm"

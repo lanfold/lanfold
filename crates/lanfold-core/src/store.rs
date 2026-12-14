@@ -86,8 +86,24 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// TOML has no null: a missing key reads back as `None` through
+/// `#[serde(default)]`, so object members that are null are dropped. A null in
+/// an array has no such reading and stays an error.
+fn without_null_members(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .filter(|(_, x)| !x.is_null())
+                .map(|(k, x)| (k.clone(), without_null_members(x)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(without_null_members).collect()),
+        other => other.clone(),
+    }
+}
+
 fn to_toml(v: &Value) -> io::Result<toml::Value> {
-    toml::Value::try_from(v).map_err(|e| {
+    toml::Value::try_from(without_null_members(v)).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("not representable as TOML: {e}"),
@@ -334,9 +350,19 @@ mod tests {
             assert!(s.commit(bad, &json!({})).is_err(), "{bad}");
             assert!(s.current(bad).is_err(), "{bad}");
         }
+        // TOML has no null: object members that are null are dropped, a null in an array is an error.
+        s.commit(
+            "x",
+            &json!({"keep": 1, "gone": null, "nested": {"also": null}}),
+        )
+        .expect("nulls in objects are dropped");
+        assert_eq!(
+            s.current("x").expect("ok"),
+            Some(json!({"keep": 1, "nested": {}}))
+        );
         let err = s
-            .commit("x", &json!({"gone": null}))
-            .expect_err("null has no TOML form");
+            .commit("y", &json!({"list": [1, null]}))
+            .expect_err("null in an array has no TOML form");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         let _ = std::fs::remove_dir_all(&dir);
     }
