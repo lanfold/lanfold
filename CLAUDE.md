@@ -285,7 +285,7 @@ menu = { group = "plugins", label_key = "speedtest.menu", icon = "gauge" }
 - หน้าของ plugin โผล่ใน sidebar กลุ่ม Plugins **เฉพาะตอนติดตั้งและเปิดอยู่** · ปิดแล้วเมนูหาย config ยังอยู่
 
 ### Catalog, ลายเซ็น และความปลอดภัย
-- Official catalog: `plugins.lanfold.dev/index.json` (signed) · เพิ่มแหล่ง community ได้ (git repo หรือ URL ของ index)
+- Official catalog: `https://plugins.<domain>/index.json` (signed) · โดเมนยังไม่ fix (ดู `../CLAUDE.md`) · URL ต้องตั้งค่าได้ใน `lanfold.toml` ห้าม hardcode · เพิ่มแหล่ง community ได้ (git repo หรือ URL ของ index)
 - ทุก `.lfp` ต้องมีลายเซ็น **minisign** · key ของ official ฝังมากับ core · แหล่ง community ผู้ใช้ต้องกด trust key เองครั้งแรก และ UI ติดป้าย "community / ไม่ได้ verify"
 - ติดตั้งจากไฟล์ `.lfp` ตรงได้ (offline) แต่ถ้าไม่มีลายเซ็นที่ trust → admin ต้องยืนยันซ้ำ + บันทึก audit
 - ตอนติดตั้ง: แสดงหน้า review (เวอร์ชัน, publisher, ขนาด, arch, ลายเซ็น, **permission ทั้งหมด**) → ผู้ใช้กดยืนยัน (ตาม design หน้า Plugins)
@@ -309,7 +309,7 @@ lf plugin source add <url> | list | remove <url> | trust <key>
   |---|---|
   | `lanfold/plugin-template` | GitHub template repo สำหรับเริ่ม plugin ใหม่ (official และ community): manifest, layout `.lfp`, CI, test harness |
   | `lanfold/plugin-workflows` | reusable GitHub Actions workflow: build ทุก arch (x86_64/aarch64/armv7 × musl) → แพ็ก `.lfp` → แนบ build provenance (artifact attestation) · ทุก plugin repo เรียกใช้ ไม่ก๊อป CI |
-  | `lanfold/catalog` | `index.json` ที่เซ็นแล้ว (serve ที่ `plugins.lanfold.dev`) · **ที่เดียวที่เซ็น** |
+  | `lanfold/catalog` | `index.json` ที่เซ็นแล้ว (serve ที่ `plugins.<domain>`) · **ที่เดียวที่เซ็น** |
 - **การเซ็น**: plugin repo **ไม่มี** minisign key · release ของ plugin repo → `lanfold/catalog` ตรวจ provenance ว่ามาจาก workflow ของ `lanfold/plugin-workflows` บน repo ใน org จริง → เซ็น `.lfp` + อัปเดต index · private key อยู่ใน environment secret ของ `lanfold/catalog` เท่านั้น (required reviewers)
 - Plugin repo ใช้ `lanfold-plugin-sdk` จาก crates.io (pin เวอร์ชัน) · อัปเดต SDK ทุก repo ด้วย Renovate/Dependabot · CI ของแต่ละ plugin ทดสอบกับ core 2 เวอร์ชัน (release ล่าสุด + `main`) ให้ตรงกับช่วง `lanfold = "..."` ใน manifest
 - `crates/lanfold-plugin-host` (ใน core): โหลด manifest, ตรวจลายเซ็น, จัดการ lifecycle, permission broker
