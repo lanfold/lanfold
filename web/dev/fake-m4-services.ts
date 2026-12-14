@@ -3,7 +3,6 @@ import type {
   GuestState,
   Ipv6State,
   SqmState,
-  TailscaleState,
 } from "../src/api/types.ts";
 
 const MB = 1024 ** 2;
@@ -215,49 +214,3 @@ export function runDiagnostic(tool: string, target: string): DiagnosticsState {
   return diagState;
 }
 
-const initialTailscale = (): TailscaleState => ({
-  unapplied: 0,
-  status: {
-    running: true,
-    tailnet: "tail1234.ts.net",
-    hostname: "gw-pi",
-    fqdn: "gw-pi.tail1234.ts.net",
-    ip4: "100.101.12.7",
-    ip6: "fd7a:115c:a1e0::1",
-    version: "1.90.x (stable)",
-    key_expiry: "disabled",
-    derp: "Singapore (sin) · 31 ms",
-    tags: ["tag:home"],
-  },
-  advertised: [
-    { route: "10.0.0.0/24", approved: true },
-    { route: "Exit node (0.0.0.0/0, ::/0)", approved: false },
-  ],
-  settings: {
-    advertise_routes: true,
-    routes: ["10.0.0.0/24"],
-    advertise_exit_node: true,
-    accept_routes: false,
-    accept_dns: false,
-    tailscale_ssh: true,
-    shields_up: false,
-    exit_node: "none",
-    auto_update: true,
-  },
-  peers: [
-    { name: "Krisana-Mac-mini", ip: "100.88.1.2", os: "macOS", connection: "direct 49.228.x.x:41641", latency_ms: 18, rx_tx: "1.2 GB / 310 MB", online: true, last_seen: "" },
-    { name: "ld-bus-001", ip: "100.66.0.11", os: "Linux", connection: "relay sin", latency_ms: 64, rx_tx: "2 MB / 1 MB", online: true, last_seen: "" },
-    { name: "iPhone", ip: "100.77.9.3", os: "iOS", connection: "—", latency_ms: null, rx_tx: "—", online: false, last_seen: "13 Dec 22:02" },
-  ],
-});
-
-let tailscaleState = initialTailscale();
-export const getTailscale = () => tailscaleState;
-export const saveTailscale = (next: TailscaleState, apply: boolean) => {
-  tailscaleState = { ...next, unapplied: apply ? 0 : next.unapplied + 1 };
-  return tailscaleState;
-};
-export const resetTailscale = () => {
-  tailscaleState = initialTailscale();
-  return tailscaleState;
-};

@@ -58,7 +58,6 @@ UI ออกแบบเสร็จแล้ว ใช้เป็น spec — 
 | Fleet | Fleet (หลายเครื่อง) |
 | สถานะ | Overview, Graphs (realtime), Bandwidth, Routes & ARP, System log, Processes |
 | เครือข่าย | Interfaces, Multi-WAN, Devices, Wireless, Guest & VLAN, DHCP & DNS, IPv6, Firewall, SQM/QoS, Diagnostics |
-| Services | Tailscale |
 | Plugins | แสดงเฉพาะ plugin ที่ติดตั้งและเปิดอยู่ (ในตัวอย่าง: Captive portal, Cloudflare Tunnel, DNS filtering, WireGuard VPN, DDNS & UPnP, Notifications) |
 | ระบบ | System, **Backends**, Administration, Users & roles, ภาษา & รูปแบบ, Plugins, Startup & Tasks, Terminal, Software, Audit log, Backup/Reboot |
 | ครั้งแรก | Setup wizard 6 ขั้น (ขั้นแรกแสดงผล "ตรวจระบบ"), First-run, Login |
@@ -116,7 +115,7 @@ pub trait NetworkBackend: Send + Sync {
 | `VpnBackend` | WireGuard kernel · wireguard-go | |
 | `Sensors` | hwmon · thermal_zone · board-specific (rpi firmware) | |
 | `Qos` | tc + CAKE · fq_codel fallback | |
-| Integrations | Tailscale (LocalAPI unix socket) — core · cloudflared — plugin แยก | |
+| Integrations | Tailscale (LocalAPI unix socket) และ cloudflared — เป็น plugin แยกทั้งคู่ | |
 
 กติกา:
 - ถ้ามีหลายตัวที่ใช้ได้ → เลือกตามลำดับความสำคัญใน config, default = ตัวที่ active อยู่ในระบบ
@@ -217,8 +216,8 @@ lanfold/
 ## 8. Security
 - Auth: argon2id, session cookie (HttpOnly, SameSite=Strict, Secure เมื่อ HTTPS), CSRF token, rate limit + lockout
 - RBAC: `admin`, `operator`, `viewer` (+ per-page permission ตาม design หน้า Users & roles)
-- Bind ค่าเริ่มต้น: LAN + Tailscale เท่านั้น · **ไม่ฟังบน WAN** · allowlist CIDR ได้
-- HTTPS: self-signed อัตโนมัติ · รองรับ cert จากไฟล์ / Tailscale cert
+- Bind ค่าเริ่มต้น: LAN + interface ของ VPN ที่มีอยู่จริง (เช่น `tailscale0`) เท่านั้น · **ไม่ฟังบน WAN** · allowlist CIDR ได้
+- HTTPS: self-signed อัตโนมัติ · รองรับ cert จากไฟล์ (cert จากแหล่งอื่น เช่น Tailscale มาจาก plugin)
 - Terminal: ต้องเป็น admin, เปิดผ่าน PTY ใน agent, บันทึก audit (ไม่บันทึกสิ่งที่พิมพ์ถ้าเป็น password prompt)
 - Secrets (WiFi PSK, WireGuard keys, tokens) เก็บใน state แยกไฟล์ perm 0600, ไม่ส่งกลับ API แบบเต็ม (mask)
 - ห้าม log secret
@@ -231,11 +230,11 @@ lanfold/
 | Core (มากับ Lanfold) | Plugin (ติดตั้งเอง) |
 |---|---|
 | Status, Interfaces, Multi-WAN, Devices, Wireless, Guest & VLAN, DHCP & DNS, IPv6, Firewall, SQM, Diagnostics | Captive portal auto-login · Cloudflare Tunnel · DNS filtering · WireGuard VPN · DDNS & UPnP · Notifications |
-| Tailscale (ถ้าเครื่องมี) | **Containers** (Docker/Podman: list, start/stop, logs, prune · repo `lanfold/plugin-containers`) · Scheduled speedtest · Uptime monitor · Wake-on-LAN · Samba/NFS share · Home Assistant bridge · Remote syslog/Loki · ของ community |
+| (ไม่มี) | **Tailscale** (หน้า Tailscale, LocalAPI, subnet router, exit node, sign-in ด้วย Tailscale identity, cert · repo `lanfold/plugin-tailscale`) · **Containers** (Docker/Podman: list, start/stop, logs, prune · repo `lanfold/plugin-containers`) · Scheduled speedtest · Uptime monitor · Wake-on-LAN · Samba/NFS share · Home Assistant bridge · Remote syslog/Loki · ของ community |
 | System, Backends, Admin, Users, Language, Startup, Terminal, Software, Audit, Backup, Fleet, Plugin manager | |
 
 > **Containers เป็น plugin** (ตัดสินใจ 2026-12-14): core ไม่มี `ContainerRuntime` backend, crate `lanfold-backend-containers` และหน้า Containers · design ของหน้านั้นยังอยู่ที่ `design/canvas/Containers.dc.html` ให้ plugin ใช้อ้างอิง · core ยังตรวจพบ Docker/Podman ใน `detect` และ firewall ต้องอยู่ร่วมกับตาราง nft/iptables ของ Docker ให้ได้ (ห้ามแตะ) แต่ไม่ได้ควบคุม container เอง
-> ถ้าจะย้าย Tailscale ไปเป็น plugin ภายหลัง ให้ทำได้โดยไม่ต้องแก้ core (core ต้องไม่ import plugin ตัวไหนตรงๆ)
+> **Tailscale เป็น plugin** (ตัดสินใจ 2026-12-15) เช่นเดียวกับ Containers: core ไม่คุยกับ `tailscaled` และไม่มีหน้า Tailscale หรือ sign-in ด้วย Tailscale (`LoginVia` เป็นจุดต่อให้ plugin เพิ่ม identity provider) · core ยังตรวจพบ `tailscale` ใน `detect` และ firewall ต้องอยู่ร่วมกับตาราง nft ของ Tailscale ได้ (ห้ามแตะ) · core ต้องไม่ import plugin ตัวไหนตรงๆ
 
 ### รูปแบบ plugin
 - **Process แยก (out-of-process)** ไม่ใช่ dynamic library: แต่ละ plugin เป็น executable `lanfold-plugin-<id>` (static, musl) ที่ agent สั่ง start/stop
@@ -419,7 +418,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 **M1 — Platform detection (read-only)**
 - `lanfold-platform` ตรวจทุกอย่างในข้อ 4.1 · `lf detect` พิมพ์ผล (table + `--json`) · test ใน distro matrix
 
-**M2 — Agent + web skeleton (read-only)** · ทำแล้ว (2026-12-14): agent socket, auth (argon2id, session, CSRF, lockout), Login/Overview/Backends/Interfaces/System log/Processes/Realtime graphs ใช้งานจริงบน Raspberry Pi 3 · ยังไม่ทำ: HTTPS, bind ตาม LAN/Tailscale อัตโนมัติ, SQLite, RBAC ต่อหน้า, Tailscale sign-in, metrics เกิน 1 ชั่วโมง — ดู `docs/running.md`
+**M2 — Agent + web skeleton (read-only)** · ทำแล้ว (2026-12-14): agent socket, auth (argon2id, session, CSRF, lockout), Login/Overview/Backends/Interfaces/System log/Processes/Realtime graphs ใช้งานจริงบน Raspberry Pi 3 · ยังไม่ทำ: HTTPS, bind ตาม LAN/Tailscale อัตโนมัติ, SQLite, RBAC ต่อหน้า, metrics เกิน 1 ชั่วโมง — ดู `docs/running.md`
 - agent socket + auth + หน้า Login, Overview, Backends, Interfaces (อ่านอย่างเดียว), System log, Processes · realtime graph
 
 **M3 — Network write path** · ทำแล้ว (2026-12-15): apply/rollback engine เต็มรูป (`lanfold-core`: pending, plan, snapshot, apply ตามลำดับ dependency, หน้าต่างยืนยันที่ตัวจับเวลาอยู่ใน agent, rollback อัตโนมัติเมื่อ health ล้ม/หมดเวลา, กู้คืนหลัง crash, **โหลดค่าที่ confirm แล้วกลับมาเองหลังรีบูต** (ไม่มีหน้าต่างยืนยัน, ล้มแล้วย้อนกลับและเตือนดัง ๆ), audit log ที่ถ้าเขียนไม่ได้ agent จะไม่เริ่ม, `--socket-group`, unit systemd เบื้องต้นใน `packaging/systemd/`) + firewall nftables บน `inet lanfold` (โมเดลเชิงโครงสร้างใน `lanfold-proto/src/firewall.rs`) + API `/api/v1/firewall/*` (เขียนได้เฉพาะ admin) ทดสอบกับ nft จริงใน netns · หน้า Firewall ใน frontend สร้างใหม่ตาม schema จริง (zones, rules, port forwards, NAT, custom) พร้อมแถบนับถอยหลังยืนยัน/ย้อนกลับ และแผนก่อน apply · **ยังไม่ทำ**: backend NetworkManager/systemd-networkd + หน้า Interfaces แบบแก้ไขได้, DHCP & DNS (หน้า LAN), health check ระดับระบบ (gateway/DNS/panel)

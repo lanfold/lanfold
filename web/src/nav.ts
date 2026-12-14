@@ -25,7 +25,6 @@ import {
   Stethoscope,
   Split,
   Users,
-  Waypoints,
   Wifi,
   ChartLine,
   FileClock,
@@ -33,7 +32,7 @@ import {
 } from "lucide-react";
 import type { MessageKey } from "./i18n/index.tsx";
 
-export type NavGroup = "fleet" | "status" | "network" | "services" | "plugins" | "system";
+export type NavGroup = "fleet" | "status" | "network" | "plugins" | "system";
 
 export interface NavItem {
   id: string;
@@ -70,7 +69,6 @@ export const NAV: readonly NavItem[] = [
   { id: "sqm", path: "/sqm", label: "nav.sqm", icon: Gauge, group: "network", design: "Sqm", milestone: "M4" },
   { id: "diagnostics", path: "/diagnostics", label: "nav.diagnostics", icon: Stethoscope, group: "network", design: "Diagnostics", milestone: "M4" },
 
-  { id: "tailscale", path: "/tailscale", label: "nav.tailscale", icon: Waypoints, group: "services", design: "Tailscale", milestone: "M4" },
 
   { id: "alerts", path: "/alerts", label: "nav.alerts", icon: Bell, group: "status", design: "MAlerts", milestone: "M4", hidden: true },
 
@@ -93,7 +91,6 @@ export const NAV_GROUPS: readonly { id: NavGroup; label: MessageKey }[] = [
   { id: "fleet", label: "nav.group.fleet" },
   { id: "status", label: "nav.group.status" },
   { id: "network", label: "nav.group.network" },
-  { id: "services", label: "nav.group.services" },
   { id: "plugins", label: "nav.group.plugins" },
   { id: "system", label: "nav.group.system" },
 ];

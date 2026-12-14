@@ -50,16 +50,13 @@ import {
   getGuest,
   getIpv6,
   getSqm,
-  getTailscale,
   resetGuest,
   resetIpv6,
   resetSqm,
-  resetTailscale,
   runDiagnostic,
   saveGuest,
   saveIpv6,
   saveSqm,
-  saveTailscale,
 } from "./fake-m4-services.ts";
 import {
   actionService,
@@ -119,7 +116,6 @@ import {
   send as sendJson,
   signalProcess,
   startLogGenerator,
-  tailscaleLogin,
 } from "./fake-extra.ts";
 
 const FIXTURES = ["debian-13-nm-rpi4", "ubuntu-24.04-netplan", "alpine-openrc"] as const;
@@ -356,7 +352,6 @@ export function fakeApi(): Plugin {
           }
           return handleSession(req, res, method);
         }
-        if (path === "/session/tailscale" && method === "POST") return tailscaleLogin(res);
 
         if (!isAuthed(req)) return sendJson(res, 401, { code: "unauthenticated", message_key: "error.unauthenticated" });
 
@@ -470,17 +465,6 @@ export function fakeApi(): Plugin {
           if (path === "/diagnostics/run" && method === "POST") {
             const body = (await readJson(req).catch(() => null)) as { tool?: string; target?: string } | null;
             return sendJson(res, 200, runDiagnostic(body?.tool ?? "ping", body?.target ?? "1.1.1.1"));
-          }
-          if (path === "/tailscale" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveTailscale>[0] | null;
-            return body ? sendJson(res, 200, saveTailscale(body, false)) : notFound();
-          }
-          if (path === "/tailscale/apply" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveTailscale>[0] | null;
-            return sendJson(res, 200, saveTailscale(body ?? getTailscale(), true));
-          }
-          if (path === "/tailscale/reset" && method === "POST") {
-            return sendJson(res, 200, resetTailscale());
           }
           if (path === "/alerts/read-all" && method === "POST") {
             return sendJson(res, 200, markAllAlertsRead());
@@ -633,7 +617,6 @@ export function fakeApi(): Plugin {
           "/ipv6": getIpv6,
           "/sqm": getSqm,
           "/diagnostics": getDiagnostics,
-          "/tailscale": getTailscale,
           "/alerts": getAlerts,
           "/system/settings": getSystemSettings,
           "/system/admin": getAdmin,

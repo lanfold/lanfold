@@ -29,7 +29,7 @@ test.describe("desktop @desktop", () => {
   });
 
   // Every sidebar entry must render a page and never throw.
-  const PAGES = ["/fleet","/overview","/graphs","/bandwidth","/routes","/logs","/processes","/interfaces","/wan","/devices","/wifi","/guest","/lan","/ipv6","/firewall","/sqm","/diagnostics","/tailscale","/alerts","/system/settings","/system/backends","/system/admin","/system/users","/system/language","/system/plugins","/system/startup","/system/terminal","/system/software","/system/audit","/system/backup"];
+  const PAGES = ["/fleet","/overview","/graphs","/bandwidth","/routes","/logs","/processes","/interfaces","/wan","/devices","/wifi","/guest","/lan","/ipv6","/firewall","/sqm","/diagnostics","/alerts","/system/settings","/system/backends","/system/admin","/system/users","/system/language","/system/plugins","/system/startup","/system/terminal","/system/software","/system/audit","/system/backup"];
   for (const path of PAGES) {
     test(`page ${path} renders without errors`, async ({ page }) => {
       const errors: string[] = [];

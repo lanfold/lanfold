@@ -112,15 +112,13 @@ export interface ApiError {
 }
 
 export interface Session {
-  user: { name: string; role: "admin" | "operator" | "viewer"; via: "password" | "tailscale" };
+  user: { name: string; role: "admin" | "operator" | "viewer"; via: "password" };
   csrf_token: string;
 }
 
 export interface LoginOptions {
   host: string;
   address: string;
-  /** Present only when tailscaled recognises the caller (LocalAPI whois). */
-  tailscale: { login: string } | null;
 }
 
 export type LogLevel = "debug" | "info" | "warn" | "err";
@@ -642,44 +640,6 @@ export interface DiagnosticsState {
   latency_1111: string;
   speedtest_last: string;
   speedtest_detail: string;
-}
-
-export interface TailscaleState {
-  unapplied: number;
-  status: {
-    running: boolean;
-    tailnet: string;
-    hostname: string;
-    fqdn: string;
-    ip4: string;
-    ip6: string;
-    version: string;
-    key_expiry: string;
-    derp: string;
-    tags: string[];
-  };
-  advertised: { route: string; approved: boolean }[];
-  settings: {
-    advertise_routes: boolean;
-    routes: string[];
-    advertise_exit_node: boolean;
-    accept_routes: boolean;
-    accept_dns: boolean;
-    tailscale_ssh: boolean;
-    shields_up: boolean;
-    exit_node: string;
-    auto_update: boolean;
-  };
-  peers: {
-    name: string;
-    ip: string;
-    os: string;
-    connection: string;
-    latency_ms: number | null;
-    rx_tx: string;
-    online: boolean;
-    last_seen: string;
-  }[];
 }
 
 export interface AlertItem {

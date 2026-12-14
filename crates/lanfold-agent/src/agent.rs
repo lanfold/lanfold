@@ -446,7 +446,6 @@ impl Agent {
             "systemd-resolved",
             "dnsmasq",
             "hostapd",
-            "tailscaled",
             "docker",
             "nftables",
             "chrony",
@@ -711,16 +710,10 @@ impl Agent {
         );
         cat(
             "vpn",
-            vec![
-                (
-                    "WireGuard",
-                    state(false, module_ok("wireguard") || has_bin("wg")),
-                ),
-                (
-                    "Tailscale",
-                    state(exists(&["/sys/class/net/tailscale0"]), has_bin("tailscale")),
-                ),
-            ],
+            vec![(
+                "WireGuard",
+                state(false, module_ok("wireguard") || has_bin("wg")),
+            )],
         );
         cat(
             "sensors",

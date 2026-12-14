@@ -4,13 +4,13 @@ import type { Session } from "@/api/types.ts";
 import { Alert, AlertDescription } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent } from "@/components/ui/card.tsx";
-import { Field, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field.tsx";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { Spinner } from "@/components/ui/spinner.tsx";
 import { useI18n } from "@/i18n/index.tsx";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, Server, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Server } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 export function LoginPage() {
@@ -32,19 +32,14 @@ export function LoginPage() {
     onSuccess: onSession,
     onError: () => setPassword(""),
   });
-  const tailscale = useMutation({
-    mutationFn: () => postJson<Session>("/session/tailscale"),
-    onSuccess: onSession,
-  });
-
-  const error = login.error ?? tailscale.error;
+  const error = login.error;
   const errorText =
     error instanceof ApiFailure && error.body
       ? tDynamic(error.body.message_key, error.body.params)
       : error
         ? t("error.network")
         : null;
-  const busy = login.isPending || tailscale.isPending;
+  const busy = login.isPending;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -72,16 +67,6 @@ export function LoginPage() {
               <AlertTriangle />
               <AlertDescription>{errorText}</AlertDescription>
             </Alert>
-          ) : null}
-
-          {options?.tailscale ? (
-            <>
-              <Button variant="outline" size="lg" disabled={busy} onClick={() => tailscale.mutate()}>
-                {tailscale.isPending ? <Spinner data-icon="inline-start" /> : <ShieldCheck data-icon="inline-start" />}
-                {t("login.tailscale", { login: options.tailscale.login })}
-              </Button>
-              <FieldSeparator>{t("login.or")}</FieldSeparator>
-            </>
           ) : null}
 
           <form onSubmit={submit} noValidate>

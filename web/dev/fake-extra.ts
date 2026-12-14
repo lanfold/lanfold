@@ -55,7 +55,7 @@ export function readJson(req: IncomingMessage): Promise<unknown> {
 let failedLogins = 0;
 let lockedUntil = 0;
 
-function session(via: "password" | "tailscale" = "password") {
+function session(via: "password" = "password") {
   return { user: { name: "admin", role: "admin", via }, csrf_token: CSRF_TOKEN };
 }
 
@@ -93,14 +93,8 @@ export async function handleSession(req: IncomingMessage, res: ServerResponse, m
   return send(res, 200, session(), { "set-cookie": cookie });
 }
 
-export function tailscaleLogin(res: ServerResponse) {
-  send(res, 200, session("tailscale"), {
-    "set-cookie": `${SESSION_COOKIE}=${SESSION_VALUE}; HttpOnly; SameSite=Strict; Path=/`,
-  });
-}
-
 export function loginOptions() {
-  return { host: "gw-pi", address: "10.0.0.1:8080", tailscale: { login: "krisana@" } };
+  return { host: "gw-pi", address: "10.0.0.1:8080" };
 }
 
 // ───────────────────────── logs ─────────────────────────

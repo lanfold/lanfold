@@ -90,7 +90,6 @@ const BUILT: Partial<Record<string, RouteComponent>> = {
   ipv6: lazyRouteComponent(() => import("@/pages/Ipv6.tsx"), "Ipv6Page"),
   sqm: lazyRouteComponent(() => import("@/pages/Sqm.tsx"), "SqmPage"),
   diagnostics: lazyRouteComponent(() => import("@/pages/Diagnostics.tsx"), "DiagnosticsPage"),
-  tailscale: lazyRouteComponent(() => import("@/pages/Tailscale.tsx"), "TailscalePage"),
   alerts: lazyRouteComponent(() => import("@/pages/Alerts.tsx"), "AlertsPage"),
   settings: lazyRouteComponent(() => import("@/pages/Settings.tsx"), "SettingsPage"),
   admin: lazyRouteComponent(() => import("@/pages/Admin.tsx"), "AdminPage"),

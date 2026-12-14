@@ -24,7 +24,6 @@ import type {
   SqmState,
   StartupState,
   SystemSettingsState,
-  TailscaleState,
   TerminalState,
   UsersState,
   WanState,
@@ -182,11 +181,6 @@ export const sqmQuery = queryOptions({
 export const diagnosticsQuery = queryOptions({
   queryKey: ["diagnostics"],
   queryFn: ({ signal }) => getJson<DiagnosticsState>("/diagnostics", signal),
-});
-
-export const tailscaleQuery = queryOptions({
-  queryKey: ["tailscale"],
-  queryFn: ({ signal }) => getJson<TailscaleState>("/tailscale", signal),
 });
 
 export const alertsQuery = queryOptions({

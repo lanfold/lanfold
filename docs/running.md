@@ -155,7 +155,7 @@ Security properties that are in place and tested (`crates/lanfold-web/tests/http
   and the plan work, and an apply is refused with the system's reason before anything is changed. Start the agent with
   `--socket-group <group>` so the web server's group can reach its socket.
 - **No HTTPS yet.** Do not expose the port beyond a network you trust; use `--secure-cookie` only behind a TLS proxy.
-- The default bind is loopback. The brief's "LAN + Tailscale only" default needs interface awareness and comes later.
+- The default bind is loopback. The brief's "LAN and VPN interfaces only" default needs interface awareness and comes later.
 - Sessions, the login limiter and the last hour of metrics are in memory: a restart signs everyone out and empties the
   graphs. The 24 h / 7 d graph ranges show whatever the agent still holds. The audit log is a JSON-lines file for now;
   SQLite (users, sessions, audit, metrics) comes later.

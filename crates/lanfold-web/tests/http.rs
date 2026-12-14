@@ -446,7 +446,7 @@ async fn login_options_are_public() {
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(
         json_body(res).await,
-        json!({ "host": "gw", "address": "10.0.0.1:8080", "tailscale": null })
+        json!({ "host": "gw", "address": "10.0.0.1:8080" })
     );
 }
 
@@ -572,17 +572,6 @@ async fn unknown_api_paths_are_404_once_signed_in() {
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_body(res).await["message_key"], "error.not_found");
-    // Tailscale sign-in is not available yet.
-    let res = send(
-        &h.app,
-        Method::POST,
-        "/api/v1/session/tailscale",
-        None,
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

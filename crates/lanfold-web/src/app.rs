@@ -121,9 +121,7 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/session",
             get(session_get).post(session_login).delete(session_logout),
-        )
-        // Tailscale sign-in is not implemented yet.
-        .route("/session/tailscale", post(|| async { not_found() }));
+        );
 
     let protected = Router::new()
         .route("/host", get(|s| proxy(s, method::HOST)))
@@ -337,7 +335,6 @@ async fn login_options(State(state): State<AppState>) -> Json<LoginOptions> {
     Json(LoginOptions {
         host: hostname,
         address,
-        tailscale: None,
     })
 }
 

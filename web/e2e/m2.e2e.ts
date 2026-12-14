@@ -29,13 +29,6 @@ test.describe("login @desktop", () => {
     await page.goto("/overview");
     await expect(page).toHaveURL(/\/login$/);
   });
-
-  test("tailscale sign-in when the caller is recognised", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByRole("button", { name: /เข้าด้วย Tailscale/ }).click();
-    await expect(page).toHaveURL(/\/overview$/);
-    await expect(page.getByText("ผ่าน Tailscale").first()).toBeVisible();
-  });
 });
 
 test.describe("m2 pages @desktop", () => {
