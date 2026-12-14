@@ -26,7 +26,6 @@ homepage = "https://github.com/lanfold/lanfold"
 [workspace.dependencies]
 # Internal crates
 lanfold-agent = { path = "crates/lanfold-agent", version = "0.0.1" }
-lanfold-backend-containers = { path = "crates/lanfold-backend-containers", version = "0.0.1" }
 lanfold-backend-dnsmasq = { path = "crates/lanfold-backend-dnsmasq", version = "0.0.1" }
 lanfold-backend-hostapd = { path = "crates/lanfold-backend-hostapd", version = "0.0.1" }
 lanfold-backend-ifupdown = { path = "crates/lanfold-backend-ifupdown", version = "0.0.1" }

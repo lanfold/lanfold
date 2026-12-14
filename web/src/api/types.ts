@@ -644,46 +644,6 @@ export interface TailscaleState {
   }[];
 }
 
-export interface ContainerItem {
-  id: string;
-  name: string;
-  compose: string | null;
-  status: "running" | "healthy" | "exited";
-  status_label: string;
-  image: string;
-  cpu_pct: number;
-  mem_label: string;
-  ports: string;
-  restart: string;
-  container_id: string;
-  created: string;
-  exit_note: string | null;
-  command: string;
-  env: string;
-  env_warn: string | null;
-  mounts: string;
-  network: string;
-  logs: string[];
-}
-
-export interface ContainersState {
-  summary: {
-    running: number;
-    total: number;
-    exited: number;
-    cpu_pct: number;
-    mem_mb: number;
-    mem_pct: number;
-    disk_gb: number;
-    reclaimable_mb: number;
-  };
-  containers: ContainerItem[];
-  images: { repo_tag: string; size: string; created: string; used_by: string; dangling: boolean }[];
-  volumes: { name: string; size: string; used_by: string }[];
-  networks: { name: string; driver: string; subnet: string }[];
-  compose: { project: string; path: string; status: string }[];
-}
-
 export interface AlertItem {
   id: string;
   group: "today" | "yesterday";

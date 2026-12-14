@@ -123,7 +123,7 @@ export function SoftwarePage() {
                           <TableHead>Package</TableHead>
                           <TableHead>{t("sw.col.current")}</TableHead>
                           <TableHead>{t("sw.col.next")}</TableHead>
-                          <TableHead className="text-right">{t("containers.col.size")}</TableHead>
+                          <TableHead className="text-right">{t("common.size")}</TableHead>
                           <TableHead className="text-right">
                             <span className="sr-only">{t("common.actions")}</span>
                           </TableHead>
@@ -204,7 +204,7 @@ export function SoftwarePage() {
                           <TableRow>
                             <TableHead>Package</TableHead>
                             <TableHead>Version</TableHead>
-                            <TableHead className="text-right">{t("containers.col.size")}</TableHead>
+                            <TableHead className="text-right">{t("common.size")}</TableHead>
                             <TableHead className="text-right">
                               <span className="sr-only">{t("common.actions")}</span>
                             </TableHead>
@@ -243,7 +243,7 @@ export function SoftwarePage() {
                       <TableRow>
                         <TableHead>Package</TableHead>
                         <TableHead>Version</TableHead>
-                        <TableHead className="text-right">{t("containers.col.size")}</TableHead>
+                        <TableHead className="text-right">{t("common.size")}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

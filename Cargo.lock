@@ -510,7 +510,6 @@ dependencies = [
 name = "lanfold-agent"
 version = "0.0.1"
 dependencies = [
- "lanfold-backend-containers",
  "lanfold-backend-dnsmasq",
  "lanfold-backend-hostapd",
  "lanfold-backend-ifupdown",
@@ -527,10 +526,6 @@ dependencies = [
  "serde_json",
  "tokio",
 ]
-
-[[package]]
-name = "lanfold-backend-containers"
-version = "0.0.1"
 
 [[package]]
 name = "lanfold-backend-dnsmasq"

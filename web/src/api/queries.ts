@@ -7,7 +7,6 @@ import type {
   BackendCategory,
   BackupState,
   BandwidthState,
-  ContainersState,
   DevicesState,
   DiagnosticsState,
   FirewallState,
@@ -184,11 +183,6 @@ export const diagnosticsQuery = queryOptions({
 export const tailscaleQuery = queryOptions({
   queryKey: ["tailscale"],
   queryFn: ({ signal }) => getJson<TailscaleState>("/tailscale", signal),
-});
-
-export const containersQuery = queryOptions({
-  queryKey: ["containers"],
-  queryFn: ({ signal }) => getJson<ContainersState>("/containers", signal),
 });
 
 export const alertsQuery = queryOptions({

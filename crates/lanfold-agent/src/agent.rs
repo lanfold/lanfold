@@ -672,19 +672,6 @@ impl Agent {
                 ),
             ],
         );
-        cat(
-            "containers",
-            vec![
-                (
-                    "Docker",
-                    state(exists(&["/var/run/docker.sock"]), has_bin("docker")),
-                ),
-                (
-                    "Podman",
-                    state(exists(&["/run/podman/podman.sock"]), has_bin("podman")),
-                ),
-            ],
-        );
         let pkg_active = ["apt", "dnf", "pacman", "apk"]
             .into_iter()
             .find(|b| has_bin(b));

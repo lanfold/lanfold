@@ -38,14 +38,11 @@ import {
   saveWifi,
 } from "./fake-m4.ts";
 import {
-  actionContainer,
-  getContainers,
   getDiagnostics,
   getGuest,
   getIpv6,
   getSqm,
   getTailscale,
-  pruneContainers,
   resetGuest,
   resetIpv6,
   resetSqm,
@@ -235,16 +232,6 @@ function backends() {
       candidates: [
         { name: "systemd", state: "active" },
         { name: "OpenRC", state: "missing" },
-      ],
-      health: "ok",
-      mode: "auto",
-    },
-    {
-      id: "containers",
-      active: { name: "Docker", version: "29.1.2" },
-      candidates: [
-        { name: "Docker", state: "active" },
-        { name: "Podman", state: "missing" },
       ],
       health: "ok",
       mode: "auto",
@@ -480,13 +467,6 @@ export function fakeApi(): Plugin {
           if (path === "/tailscale/reset" && method === "POST") {
             return sendJson(res, 200, resetTailscale());
           }
-          if (path === "/containers/prune" && method === "POST") {
-            return sendJson(res, 200, pruneContainers());
-          }
-          const cm = /^\/containers\/([^/]+)\/(start|stop|restart)$/.exec(path);
-          if (cm && method === "POST") {
-            return sendJson(res, 200, actionContainer(cm[1] ?? "", (cm[2] ?? "restart") as "start" | "stop" | "restart"));
-          }
           if (path === "/alerts/read-all" && method === "POST") {
             return sendJson(res, 200, markAllAlertsRead());
           }
@@ -639,7 +619,6 @@ export function fakeApi(): Plugin {
           "/sqm": getSqm,
           "/diagnostics": getDiagnostics,
           "/tailscale": getTailscale,
-          "/containers": getContainers,
           "/alerts": getAlerts,
           "/system/settings": getSystemSettings,
           "/system/admin": getAdmin,

@@ -1,7 +1,6 @@
 import {
   ArrowDownUp,
   Bell,
-  Boxes,
   Cable,
   Cpu,
   Gauge,
@@ -72,7 +71,6 @@ export const NAV: readonly NavItem[] = [
   { id: "diagnostics", path: "/diagnostics", label: "nav.diagnostics", icon: Stethoscope, group: "network", design: "Diagnostics", milestone: "M4" },
 
   { id: "tailscale", path: "/tailscale", label: "nav.tailscale", icon: Waypoints, group: "services", design: "Tailscale", milestone: "M4" },
-  { id: "containers", path: "/containers", label: "nav.containers", icon: Boxes, group: "services", design: "Containers", milestone: "M4" },
 
   { id: "alerts", path: "/alerts", label: "nav.alerts", icon: Bell, group: "status", design: "MAlerts", milestone: "M4", hidden: true },
 

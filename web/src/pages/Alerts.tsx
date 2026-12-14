@@ -140,7 +140,7 @@ function AlertGroup(props: {
                     </>
                   ) : (
                     <Button type="button" variant="outline" size="sm" asChild>
-                      <Link to="/containers">{t("alerts.view_logs")}</Link>
+                      <Link to="/logs">{t("alerts.view_logs")}</Link>
                     </Button>
                   )}
                 </div>

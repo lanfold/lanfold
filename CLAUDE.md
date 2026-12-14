@@ -58,7 +58,7 @@ UI ออกแบบเสร็จแล้ว ใช้เป็น spec — 
 | Fleet | Fleet (หลายเครื่อง) |
 | สถานะ | Overview, Graphs (realtime), Bandwidth, Routes & ARP, System log, Processes |
 | เครือข่าย | Interfaces, Multi-WAN, Devices, Wireless, Guest & VLAN, DHCP & DNS, IPv6, Firewall, SQM/QoS, Diagnostics |
-| Services | Tailscale, Containers |
+| Services | Tailscale |
 | Plugins | แสดงเฉพาะ plugin ที่ติดตั้งและเปิดอยู่ (ในตัวอย่าง: Captive portal, Cloudflare Tunnel, DNS filtering, WireGuard VPN, DDNS & UPnP, Notifications) |
 | ระบบ | System, **Backends**, Administration, Users & roles, ภาษา & รูปแบบ, Plugins, Startup & Tasks, Terminal, Software, Audit log, Backup/Reboot |
 | ครั้งแรก | Setup wizard 6 ขั้น (ขั้นแรกแสดงผล "ตรวจระบบ"), First-run, Login |
@@ -111,7 +111,6 @@ pub trait NetworkBackend: Send + Sync {
 | `DhcpDnsBackend` | dnsmasq (instance ของ Lanfold เอง) · NetworkManager shared mode · systemd-networkd DHCPServer · systemd-resolved (DNS) · kea (optional) | ระวังชน port 53 กับ systemd-resolved stub |
 | `WifiApBackend` | hostapd · NetworkManager AP mode | NM AP: 1 SSID/radio → แจ้งข้อจำกัดใน UI |
 | `ServiceManager` | systemd (D-Bus) · OpenRC (`rc-service`, `rc-update`) | |
-| `ContainerRuntime` | Docker · Podman (API compatible, ใช้ `bollard`) | ตรวจ socket: `/var/run/docker.sock`, `/run/podman/podman.sock` |
 | `PackageManager` | apt · dnf · pacman · apk | list upgradable, install, remove, security flag (ถ้ามี) |
 | `LogSource` | journald (`sd-journal` / `journalctl -o json`) · `/var/log/*` | filter, follow |
 | `VpnBackend` | WireGuard kernel · wireguard-go | |
@@ -165,7 +164,6 @@ lanfold/
 │  ├─ lanfold-backend-hostapd/
 │  ├─ lanfold-backend-systemd/ # + openrc
 │  ├─ lanfold-backend-pkg/    # apt/dnf/pacman/apk
-│  ├─ lanfold-backend-containers/
 │  ├─ lanfold-plugin-host/    # โหลด/ตรวจลายเซ็น/จัดการ lifecycle + permission broker (ไม่มี plugin ในนี้)
 │  ├─ lanfold-plugin-sdk/     # SDK สำหรับเขียน plugin (publish ขึ้น crates.io)
 │  ├─ lanfold-agent/
@@ -233,10 +231,11 @@ lanfold/
 | Core (มากับ Lanfold) | Plugin (ติดตั้งเอง) |
 |---|---|
 | Status, Interfaces, Multi-WAN, Devices, Wireless, Guest & VLAN, DHCP & DNS, IPv6, Firewall, SQM, Diagnostics | Captive portal auto-login · Cloudflare Tunnel · DNS filtering · WireGuard VPN · DDNS & UPnP · Notifications |
-| Tailscale, Containers (ถ้าเครื่องมี) | Scheduled speedtest · Uptime monitor · Wake-on-LAN · Samba/NFS share · Home Assistant bridge · Remote syslog/Loki · ของ community |
+| Tailscale (ถ้าเครื่องมี) | **Containers** (Docker/Podman: list, start/stop, logs, prune · repo `lanfold/plugin-containers`) · Scheduled speedtest · Uptime monitor · Wake-on-LAN · Samba/NFS share · Home Assistant bridge · Remote syslog/Loki · ของ community |
 | System, Backends, Admin, Users, Language, Startup, Terminal, Software, Audit, Backup, Fleet, Plugin manager | |
 
-> ถ้าจะย้าย Tailscale / Containers ไปเป็น plugin ภายหลัง ให้ทำได้โดยไม่ต้องแก้ core (core ต้องไม่ import plugin ตัวไหนตรงๆ)
+> **Containers เป็น plugin** (ตัดสินใจ 2026-12-14): core ไม่มี `ContainerRuntime` backend, crate `lanfold-backend-containers` และหน้า Containers · design ของหน้านั้นยังอยู่ที่ `design/canvas/Containers.dc.html` ให้ plugin ใช้อ้างอิง · core ยังตรวจพบ Docker/Podman ใน `detect` และ firewall ต้องอยู่ร่วมกับตาราง nft/iptables ของ Docker ให้ได้ (ห้ามแตะ) แต่ไม่ได้ควบคุม container เอง
+> ถ้าจะย้าย Tailscale ไปเป็น plugin ภายหลัง ให้ทำได้โดยไม่ต้องแก้ core (core ต้องไม่ import plugin ตัวไหนตรงๆ)
 
 ### รูปแบบ plugin
 - **Process แยก (out-of-process)** ไม่ใช่ dynamic library: แต่ละ plugin เป็น executable `lanfold-plugin-<id>` (static, musl) ที่ agent สั่ง start/stop
@@ -427,11 +426,11 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 - NetworkBackend: NetworkManager + systemd-networkd ก่อน (ครอบคลุม Debian/Ubuntu/Fedora/Arch) · apply/rollback engine เต็มรูป · Interfaces, DHCP & DNS, Firewall (nftables)
 
 **M4 — ขยาย**
-- netplan, ifupdown, iptables fallback, hostapd, Multi-WAN, Devices, Wireless, Guest/VLAN, IPv6, SQM, Containers, Software, Startup & Tasks, Backup
+- netplan, ifupdown, iptables fallback, hostapd, Multi-WAN, Devices, Wireless, Guest/VLAN, IPv6, SQM, Software, Startup & Tasks, Backup
 
 **M5 — Plugin system + Fleet**
 - plugin host, `.lfp` format, ลายเซ็น minisign, catalog, permission review, หน้า Plugins, `lf plugin …`, SDK
-- `lanfold/plugin-template`, `lanfold/plugin-workflows`, `lanfold/catalog` ก่อน แล้วสร้าง repo `lanfold/plugin-<id>` ทีละตัว (เริ่มจาก `plugin-notify`, `plugin-captive-portal`, `plugin-cloudflare-tunnel`)
+- `lanfold/plugin-template`, `lanfold/plugin-workflows`, `lanfold/catalog` ก่อน แล้วสร้าง repo `lanfold/plugin-<id>` ทีละตัว (เริ่มจาก `plugin-notify`, `plugin-captive-portal`, `plugin-cloudflare-tunnel`, `plugin-containers`)
 - Users & roles, Audit, Fleet (หลายเครื่องผ่าน Tailscale/mTLS)
 
 **M6 — Packaging & docs**

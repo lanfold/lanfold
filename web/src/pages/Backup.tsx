@@ -121,7 +121,7 @@ export function BackupPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("backup.col.file")}</TableHead>
-                    <TableHead className="text-right">{t("containers.col.size")}</TableHead>
+                    <TableHead className="text-right">{t("common.size")}</TableHead>
                     <TableHead>{t("wan.history.time")}</TableHead>
                     <TableHead className="text-right">
                       <span className="sr-only">{t("common.actions")}</span>
