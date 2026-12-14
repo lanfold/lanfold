@@ -39,6 +39,9 @@ backend-containers = ["dep:lanfold-backend-containers"]
 lanfold-core.workspace = true
 lanfold-platform.workspace = true
 lanfold-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync", "fs", "process", "signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 lanfold-backend-nm = { workspace = true, optional = true }
@@ -51,6 +54,10 @@ lanfold-backend-hostapd = { workspace = true, optional = true }
 lanfold-backend-systemd = { workspace = true, optional = true }
 lanfold-backend-pkg = { workspace = true, optional = true }
 lanfold-backend-containers = { workspace = true, optional = true }
+
+[[bin]]
+name = "lanfold-agent"
+path = "src/main.rs"
 
 [lints]
 workspace = true

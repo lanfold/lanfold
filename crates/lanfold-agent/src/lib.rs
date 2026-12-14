@@ -1,3 +1,9 @@
-//! Lanfold privileged agent: runs the backends and serves the agent socket.
+//! Lanfold privileged agent: answers a fixed set of typed, read-only requests
+//! on a unix socket (see `lanfold_proto::rpc`).
 //!
-//! Placeholder crate: not implemented yet (see the roadmap in the repository README).
+//! The parsers are platform independent; the socket server needs unix sockets.
+
+pub mod agent;
+pub mod parse;
+#[cfg(unix)]
+pub mod server;
