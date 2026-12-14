@@ -62,8 +62,14 @@ object per line) and `--confirm-window SECONDS` (default 90, 5 to 3600).
 Read-only pages: Login, Overview, Realtime graphs, System log, Processes, Interfaces, Backends. Everything else in
 the sidebar answers 404 until its milestone. Process signals are refused (`403 read_only`).
 
-The firewall can be changed through the API (below); its page in the frontend has not been rebuilt for the new
-structured model yet.
+Firewall (administrators change it, everyone signed in can read it): zones, traffic rules, port forwards, NAT and
+custom statements. Saving does not apply; "Save & Apply" shows what will change, applies it, and then asks you to
+confirm within the window (the countdown is shown at the top of the page). The same flow is available through the API
+(below).
+
+On a machine with no firewall configured the page starts from a suggestion built from the machine's interfaces. The
+suggestion keeps SSH and this panel's port reachable from the WAN zone, because the machine is often managed over the
+interface that is also its uplink. Nothing is changed until you apply it.
 
 ## Changing the firewall (M3)
 
@@ -115,6 +121,10 @@ Security properties that are in place and tested (`crates/lanfold-web/tests/http
 ## Known limits
 
 - **The firewall is the only thing that can be written**; networks, DHCP/DNS and Wi-Fi are still read-only.
+- Applying the firewall needs an agent running as root (nftables refuses anything else): as a normal user the page, saving
+  and the plan work, and an apply is refused with the system's reason before anything is changed. The socket is `0660`
+  and owned by whoever started the agent, so when you start the agent with `sudo` for a trial, give the web server's
+  user access to it (`sudo chown <web user> /run/lanfold/agent.sock`) until packaging sets up the `lanfold` group.
 - **No HTTPS yet.** Do not expose the port beyond a network you trust; use `--secure-cookie` only behind a TLS proxy.
 - The default bind is loopback. The brief's "LAN + Tailscale only" default needs interface awareness and comes later.
 - Sessions, the login limiter and the last hour of metrics are in memory: a restart signs everyone out and empties the
