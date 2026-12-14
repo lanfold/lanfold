@@ -58,7 +58,7 @@ mod run {
         Some(o)
     }
 
-    fn engine(o: &Options) -> Engine {
+    fn engine(o: &Options, audit: Arc<FileAudit>) -> Engine {
         #[cfg(all(target_os = "linux", feature = "backend-nft"))]
         let appliers: Vec<Arc<dyn Applier>> =
             vec![Arc::new(lanfold_backend_nft::NftApplier::system())];
@@ -67,7 +67,7 @@ mod run {
         Engine::new(
             appliers,
             StateStore::new(&o.state_dir),
-            Arc::new(FileAudit::new(&o.audit_log)),
+            audit,
             o.confirm_window,
         )
     }
@@ -89,7 +89,19 @@ mod run {
             }
         };
         rt.block_on(async move {
-            let engine = Arc::new(engine(&opts));
+            // Every change is recorded in the audit log, so an agent that cannot write it does
+            // not start: finding out in the middle of a firewall change is too late.
+            let audit = Arc::new(FileAudit::new(&opts.audit_log));
+            if let Err(e) = audit.check() {
+                eprintln!(
+                    "lanfold-agent: cannot write the audit log {}: {e}\n  \
+                     (as root in /tmp, `fs.protected_regular` refuses files owned by another user: \
+                     remove the old file or use another path with --audit-log)",
+                    opts.audit_log.display()
+                );
+                return ExitCode::FAILURE;
+            }
+            let engine = Arc::new(engine(&opts, audit));
             // An apply that was waiting for confirmation when the last agent died
             // (crash, reboot) is undone before anything else happens.
             match engine.recover().await {

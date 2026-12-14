@@ -44,6 +44,31 @@ impl FileAudit {
             lock: Mutex::new(()),
         }
     }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Opens the log for appending, creating it (mode 0600) and its directory.
+    fn open(&self) -> std::io::Result<std::fs::File> {
+        if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&self.path)
+    }
+
+    /// Whether the log can be written. Call it at start-up: finding out in the
+    /// middle of a firewall change that nothing is recorded is too late.
+    pub fn check(&self) -> std::io::Result<()> {
+        self.open().map(drop)
+    }
 }
 
 impl Audit for FileAudit {
@@ -53,19 +78,9 @@ impl Audit for FileAudit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = (|| -> std::io::Result<()> {
-            if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
-                std::fs::create_dir_all(dir)?;
-            }
-            let mut opts = std::fs::OpenOptions::new();
-            opts.create(true).append(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
-            }
             let mut line = serde_json::to_vec(&event).map_err(std::io::Error::other)?;
             line.push(b'\n');
-            opts.open(&self.path)?.write_all(&line)
+            self.open()?.write_all(&line)
         })();
         if let Err(e) = result {
             eprintln!(
@@ -107,6 +122,22 @@ impl Audit for MemAudit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_tells_a_writable_log_from_one_that_is_not() {
+        let dir = std::env::temp_dir().join(format!("lanfold-audit-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ok = FileAudit::new(dir.join("deep/audit.log"));
+        ok.check().expect("creates the directory and the file");
+        assert!(ok.path().exists());
+        // A directory where the file should be: not writable, and check() says so.
+        std::fs::create_dir_all(dir.join("taken")).expect("mkdir");
+        let bad = FileAudit::new(dir.join("taken"));
+        assert!(bad.check().is_err());
+        // check() does not write anything.
+        assert_eq!(std::fs::metadata(ok.path()).expect("meta").len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn file_audit_appends_json_lines() {
