@@ -13,10 +13,12 @@ use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream, StreamExt};
-use lanfold_proto::api::{ApiError, LoginOptions, LoginVia, MetricPoint, Session, SessionUser};
-use lanfold_proto::rpc::{LogQuery, MetricsQuery, method};
+use lanfold_proto::api::{
+    ApiError, LoginOptions, LoginVia, MetricPoint, Role, Session, SessionUser,
+};
+use lanfold_proto::rpc::{FirewallOp, LogQuery, MetricsQuery, method};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -83,7 +85,12 @@ impl From<ApiError> for Failure {
         let status = match e.code.as_str() {
             "bad_params" => StatusCode::BAD_REQUEST,
             "unknown_method" => StatusCode::NOT_FOUND,
-            "agent_unavailable" | "logs_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+            "agent_unavailable" | "logs_unavailable" | "firewall_unavailable" => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            "busy" | "nothing_pending" | "not_pending" | "rolled_back" => StatusCode::CONFLICT,
+            "invalid" => StatusCode::UNPROCESSABLE_ENTITY,
+            "backend_failed" => StatusCode::BAD_GATEWAY,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self(status, e)
@@ -128,6 +135,12 @@ pub fn router(state: AppState) -> Router {
         .route("/logs", get(logs))
         .route("/metrics/history", get(metrics_history))
         .route("/stream/metrics", get(stream_metrics))
+        .route("/firewall/config", get(firewall_get).put(firewall_save))
+        .route("/firewall/plan", get(firewall_plan))
+        .route("/firewall/apply", post(firewall_apply))
+        .route("/firewall/confirm", post(firewall_confirm))
+        .route("/firewall/rollback", post(firewall_rollback))
+        .route("/firewall/discard", post(firewall_discard))
         // The panel is read-only until the write path (M3) exists.
         .route(
             "/processes/{pid}/signal",
@@ -185,7 +198,7 @@ fn csrf_ok(headers: &HeaderMap, active: &Active) -> bool {
         .is_some_and(|v| auth::constant_time_eq(v, &active.csrf))
 }
 
-async fn require_session(State(state): State<AppState>, req: Request, next: Next) -> Response {
+async fn require_session(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let Some(active) = token_of(req.headers()).and_then(|t| state.0.sessions.touch(&t)) else {
         return unauthenticated().into_response();
     };
@@ -194,6 +207,7 @@ async fn require_session(State(state): State<AppState>, req: Request, next: Next
     {
         return Failure::new(StatusCode::FORBIDDEN, "csrf", "error.csrf").into_response();
     }
+    req.extensions_mut().insert(active);
     next.run(req).await
 }
 
@@ -448,6 +462,97 @@ async fn stream_metrics(
     .flatten();
 
     Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+// ───────────────────────── firewall ─────────────────────────
+
+/// Changing the firewall needs the admin role; reading it does not.
+fn require_admin(who: &Active) -> Result<(), Failure> {
+    if who.user.role == Role::Admin {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "error.forbidden",
+        ))
+    }
+}
+
+async fn firewall_call(state: &AppState, op: FirewallOp) -> Result<Json<Value>, Failure> {
+    let params = serde_json::to_value(op).map_err(|_| Failure::from(unavailable()))?;
+    Ok(Json(state.0.agent.call(method::FIREWALL, params).await?))
+}
+
+async fn firewall_get(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
+    firewall_call(&state, FirewallOp::Get).await
+}
+
+async fn firewall_plan(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
+    firewall_call(&state, FirewallOp::Plan).await
+}
+
+async fn firewall_save(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+    Json(config): Json<Value>,
+) -> Result<Json<Value>, Failure> {
+    require_admin(&who)?;
+    let actor = who.user.name;
+    firewall_call(&state, FirewallOp::Save { actor, config }).await
+}
+
+async fn firewall_apply(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+) -> Result<Json<Value>, Failure> {
+    require_admin(&who)?;
+    firewall_call(
+        &state,
+        FirewallOp::Apply {
+            actor: who.user.name,
+        },
+    )
+    .await
+}
+
+async fn firewall_discard(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+) -> Result<Json<Value>, Failure> {
+    require_admin(&who)?;
+    firewall_call(
+        &state,
+        FirewallOp::Discard {
+            actor: who.user.name,
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct IdBody {
+    id: String,
+}
+
+async fn firewall_confirm(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+    Json(body): Json<IdBody>,
+) -> Result<Json<Value>, Failure> {
+    require_admin(&who)?;
+    let (actor, id) = (who.user.name, body.id);
+    firewall_call(&state, FirewallOp::Confirm { actor, id }).await
+}
+
+async fn firewall_rollback(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+    Json(body): Json<IdBody>,
+) -> Result<Json<Value>, Failure> {
+    require_admin(&who)?;
+    let (actor, id) = (who.user.name, body.id);
+    firewall_call(&state, FirewallOp::Rollback { actor, id }).await
 }
 
 // ───────────────────────── frontend ─────────────────────────

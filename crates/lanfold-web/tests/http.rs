@@ -20,11 +20,29 @@ use tower::ServiceExt;
 #[derive(Default)]
 struct FakeAgent {
     down: AtomicBool,
+    /// Every call the server made, as (method, params).
+    calls: std::sync::Mutex<Vec<(String, Value)>>,
+}
+
+impl FakeAgent {
+    fn firewall_calls(&self) -> Vec<Value> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|(m, _)| m == "firewall")
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
 }
 
 impl AgentApi for FakeAgent {
     fn call(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, ApiError>> {
         let down = self.down.load(Ordering::Relaxed);
+        self.calls
+            .lock()
+            .expect("lock")
+            .push((method.to_owned(), params.clone()));
         let method = method.to_owned();
         Box::pin(async move {
             if down {
@@ -41,6 +59,14 @@ impl AgentApi for FakeAgent {
                       "conn": { "tcp": 1, "udp": 2, "other": 0 },
                       "wifi": { "signal": 0.0, "noise": 0.0, "bitrate": 0.0 } }
                 ])),
+                "firewall" if params["op"] == "apply" && params["actor"] == "busy-user" => {
+                    Err(ApiError::new("busy", "error.apply_busy"))
+                }
+                "firewall" if params["op"] == "save" && params["config"]["bad"] == true => {
+                    Err(ApiError::new("invalid", "error.invalid_config")
+                        .with_detail("zone wan has no interfaces"))
+                }
+                "firewall" => Ok(json!({ "echo": params })),
                 other => Ok(json!({ "method": other })),
             }
         })
@@ -69,12 +95,18 @@ fn harness(name: &str) -> Harness {
     .expect("index");
     std::fs::write(dir.join("www/assets/app-1.js"), "console.log(1)").expect("js");
     std::fs::write(dir.join("secret.txt"), "top secret").expect("secret");
+    let user = |name: &str, role| UserRecord {
+        name: name.into(),
+        role,
+        password_hash: hash_password("correct horse").expect("hash"),
+    };
     let users = UsersFile {
-        users: vec![UserRecord {
-            name: "armzi".into(),
-            role: Role::Admin,
-            password_hash: hash_password("correct horse").expect("hash"),
-        }],
+        users: vec![
+            user("armzi", Role::Admin),
+            user("operator", Role::Operator),
+            user("viewer", Role::Viewer),
+            user("busy-user", Role::Admin),
+        ],
     };
     users.save(&dir.join("users.toml")).expect("users");
     let agent = Arc::new(FakeAgent::default());
@@ -123,15 +155,19 @@ async fn json_body(res: Response<Body>) -> Value {
         .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// Logs in and returns (cookie header value, csrf token).
+/// Logs in as the admin and returns (cookie header value, csrf token).
 async fn login(app: &Router) -> (String, String) {
+    login_as(app, "armzi").await
+}
+
+async fn login_as(app: &Router, user: &str) -> (String, String) {
     let res = send(
         app,
         Method::POST,
         "/api/v1/session",
         None,
         None,
-        Some(json!({ "username": "armzi", "password": "correct horse" })),
+        Some(json!({ "username": user, "password": "correct horse" })),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -643,4 +679,274 @@ async fn metrics_stream_sends_a_snapshot_then_ends_with_the_session() {
     })
     .await;
     assert!(ended.is_ok(), "the stream did not end after logout");
+}
+
+// ───────────────────────── firewall ─────────────────────────
+
+#[tokio::test]
+async fn firewall_endpoints_need_a_session() {
+    let h = harness("fw-unauth");
+    for (m, uri) in [
+        (Method::GET, "/api/v1/firewall/config"),
+        (Method::PUT, "/api/v1/firewall/config"),
+        (Method::GET, "/api/v1/firewall/plan"),
+        (Method::POST, "/api/v1/firewall/apply"),
+        (Method::POST, "/api/v1/firewall/confirm"),
+        (Method::POST, "/api/v1/firewall/rollback"),
+        (Method::POST, "/api/v1/firewall/discard"),
+    ] {
+        let res = send(&h.app, m.clone(), uri, None, None, Some(json!({}))).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{m} {uri}");
+    }
+    assert!(h.agent.firewall_calls().is_empty());
+}
+
+#[tokio::test]
+async fn admin_changes_reach_the_agent_with_the_users_name() {
+    let h = harness("fw-admin");
+    let (cookie, csrf) = login(&h.app).await;
+    let cfg = json!({ "zones": [], "note": "x" });
+    let ok = |res: Response<Body>| {
+        assert_eq!(res.status(), StatusCode::OK);
+        res
+    };
+    let get = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/firewall/config",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(json_body(ok(get)).await["echo"], json!({ "op": "get" }));
+    let plan = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/firewall/plan",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(json_body(ok(plan)).await["echo"], json!({ "op": "plan" }));
+    let save = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/firewall/config",
+        Some(&cookie),
+        Some(&csrf),
+        Some(cfg.clone()),
+    )
+    .await;
+    assert_eq!(
+        json_body(ok(save)).await["echo"],
+        json!({ "op": "save", "actor": "armzi", "config": cfg })
+    );
+    let apply = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/firewall/apply",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        json_body(ok(apply)).await["echo"],
+        json!({ "op": "apply", "actor": "armzi" })
+    );
+    let confirm = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/firewall/confirm",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({ "id": "abc-1" })),
+    )
+    .await;
+    assert_eq!(
+        json_body(ok(confirm)).await["echo"],
+        json!({ "op": "confirm", "actor": "armzi", "id": "abc-1" })
+    );
+    let rollback = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/firewall/rollback",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({ "id": "abc-2" })),
+    )
+    .await;
+    assert_eq!(
+        json_body(ok(rollback)).await["echo"],
+        json!({ "op": "rollback", "actor": "armzi", "id": "abc-2" })
+    );
+    let discard = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/firewall/discard",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        json_body(ok(discard)).await["echo"],
+        json!({ "op": "discard", "actor": "armzi" })
+    );
+    assert_eq!(h.agent.firewall_calls().len(), 7);
+}
+
+#[tokio::test]
+async fn only_admins_may_change_the_firewall() {
+    let h = harness("fw-roles");
+    for who in ["operator", "viewer"] {
+        let (cookie, csrf) = login_as(&h.app, who).await;
+        // Reading is fine for everyone signed in.
+        let res = send(
+            &h.app,
+            Method::GET,
+            "/api/v1/firewall/config",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{who} reads");
+        let res = send(
+            &h.app,
+            Method::GET,
+            "/api/v1/firewall/plan",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{who} plans");
+        for (m, uri, body) in [
+            (
+                Method::PUT,
+                "/api/v1/firewall/config",
+                json!({ "zones": [] }),
+            ),
+            (Method::POST, "/api/v1/firewall/apply", json!({})),
+            (
+                Method::POST,
+                "/api/v1/firewall/confirm",
+                json!({ "id": "x" }),
+            ),
+            (
+                Method::POST,
+                "/api/v1/firewall/rollback",
+                json!({ "id": "x" }),
+            ),
+            (Method::POST, "/api/v1/firewall/discard", json!({})),
+        ] {
+            let res = send(
+                &h.app,
+                m.clone(),
+                uri,
+                Some(&cookie),
+                Some(&csrf),
+                Some(body),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{who} {m} {uri}");
+            let b = json_body(res).await;
+            assert_eq!(
+                (b["code"].as_str(), b["message_key"].as_str()),
+                (Some("forbidden"), Some("error.forbidden"))
+            );
+        }
+    }
+    // Only the two reads reached the agent, for each of the two users.
+    assert_eq!(
+        h.agent.firewall_calls().len(),
+        4,
+        "{:?}",
+        h.agent.firewall_calls()
+    );
+    assert!(
+        h.agent
+            .firewall_calls()
+            .iter()
+            .all(|c| c["op"] == "get" || c["op"] == "plan")
+    );
+}
+
+#[tokio::test]
+async fn firewall_writes_need_the_csrf_token() {
+    let h = harness("fw-csrf");
+    let (cookie, _csrf) = login(&h.app).await;
+    for (m, uri) in [
+        (Method::PUT, "/api/v1/firewall/config"),
+        (Method::POST, "/api/v1/firewall/apply"),
+        (Method::POST, "/api/v1/firewall/confirm"),
+    ] {
+        let res = send(
+            &h.app,
+            m.clone(),
+            uri,
+            Some(&cookie),
+            None,
+            Some(json!({ "id": "x" })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{m} {uri}");
+        assert_eq!(json_body(res).await["code"], "csrf");
+    }
+    assert!(h.agent.firewall_calls().is_empty(), "nothing got through");
+}
+
+#[tokio::test]
+async fn engine_errors_become_http_statuses_with_translatable_keys() {
+    let h = harness("fw-errors");
+    let (cookie, csrf) = login(&h.app).await;
+    // The agent rejects an invalid configuration: 422 with the reason as detail.
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/firewall/config",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({ "bad": true })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let b = json_body(res).await;
+    assert_eq!(
+        (b["code"].as_str(), b["message_key"].as_str()),
+        (Some("invalid"), Some("error.invalid_config"))
+    );
+    assert!(
+        b["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("no interfaces"))
+    );
+    // Another apply already waiting: 409.
+    let (cookie2, csrf2) = login_as(&h.app, "busy-user").await;
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/firewall/apply",
+        Some(&cookie2),
+        Some(&csrf2),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(res).await["message_key"], "error.apply_busy");
+    // No agent at all: 503.
+    h.agent.down.store(true, Ordering::Relaxed);
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/firewall/config",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

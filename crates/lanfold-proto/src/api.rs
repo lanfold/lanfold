@@ -319,3 +319,36 @@ pub struct MetricPoint {
     pub conn: Connections,
     pub wifi: Wifi,
 }
+
+/// An apply that is waiting for the user to confirm it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyStatus {
+    pub id: String,
+    pub remaining_s: u64,
+    pub categories: Vec<String>,
+}
+
+/// What `GET /api/v1/firewall/config` returns. The configurations are
+/// [`crate::firewall::FirewallConfig`] values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FirewallView {
+    /// What is applied and confirmed (`None` until the first confirmed apply).
+    pub current: Option<serde_json::Value>,
+    /// Saved but not applied.
+    pub pending: Option<serde_json::Value>,
+    pub waiting: Option<ApplyStatus>,
+}
+
+/// Returned by `POST /api/v1/firewall/apply`: confirm this id before the time runs out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyHandle {
+    pub id: String,
+    pub confirm_within_s: u64,
+    pub categories: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub category: String,
+    pub lines: Vec<String>,
+}

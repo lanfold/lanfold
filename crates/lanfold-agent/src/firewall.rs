@@ -1,0 +1,103 @@
+//! The agent's firewall methods: thin glue over the apply engine. Nothing here
+//! touches the system itself; changes go through `Engine`, which snapshots,
+//! applies, health-checks and rolls back.
+
+use std::time::Instant;
+
+use lanfold_core::apply::ApplyError;
+use lanfold_proto::api::{ApiError, ApplyHandle, ApplyStatus, FirewallView, PlanEntry};
+use lanfold_proto::rpc::FirewallOp;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::agent::Agent;
+
+const CATEGORY: &str = "firewall";
+
+/// How an engine error reaches the API: a stable code, a key the frontend
+/// translates, and the engine's own wording as detail.
+pub fn api_error(e: &ApplyError) -> ApiError {
+    let (code, key) = match e {
+        ApplyError::Busy => ("busy", "error.apply_busy"),
+        ApplyError::NothingPending => ("nothing_pending", "error.nothing_pending"),
+        ApplyError::NotPending => ("not_pending", "error.apply_not_pending"),
+        ApplyError::UnknownCategory(_) => ("bad_params", "error.not_found"),
+        ApplyError::Invalid { .. } => ("invalid", "error.invalid_config"),
+        ApplyError::Backend { .. } => ("backend_failed", "error.backend_failed"),
+        ApplyError::RolledBack(_) => ("rolled_back", "error.rolled_back"),
+        ApplyError::RollbackFailed(_) => ("rollback_failed", "error.rollback_failed"),
+        ApplyError::Store(_) => ("store", "error.agent_unavailable"),
+    };
+    ApiError::new(code, key).with_detail(e.to_string())
+}
+
+fn json<T: Serialize>(v: &T) -> Result<Value, ApiError> {
+    serde_json::to_value(v).map_err(|e| {
+        ApiError::new("internal", "error.agent_unavailable").with_detail(e.to_string())
+    })
+}
+
+impl Agent {
+    pub(crate) async fn firewall(&self, op: FirewallOp) -> Result<Value, ApiError> {
+        let engine = self.engine.as_ref().ok_or_else(|| {
+            ApiError::new("firewall_unavailable", "error.agent_unavailable")
+                .with_detail("this agent runs without a firewall backend")
+        })?;
+        let fail = |e: ApplyError| api_error(&e);
+        match op {
+            FirewallOp::Get => {
+                let current = engine.current(CATEGORY).map_err(fail)?;
+                let pending = engine.pending().map_err(fail)?.remove(CATEGORY);
+                let waiting = engine.status(Instant::now()).map(|s| ApplyStatus {
+                    id: s.id,
+                    remaining_s: s.remaining_s,
+                    categories: s.categories,
+                });
+                json(&FirewallView {
+                    current,
+                    pending,
+                    waiting,
+                })
+            }
+            FirewallOp::Save { actor, config } => {
+                engine
+                    .save_pending(&actor, CATEGORY, &config)
+                    .map_err(fail)?;
+                json(&serde_json::json!({ "ok": true }))
+            }
+            FirewallOp::Plan => {
+                let plan: Vec<PlanEntry> = engine
+                    .plan()
+                    .await
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|p| PlanEntry {
+                        category: p.category,
+                        lines: p.lines,
+                    })
+                    .collect();
+                json(&plan)
+            }
+            FirewallOp::Apply { actor } => {
+                let h = engine.apply(&actor, Instant::now()).await.map_err(fail)?;
+                json(&ApplyHandle {
+                    id: h.id,
+                    confirm_within_s: h.confirm_within_s,
+                    categories: h.categories,
+                })
+            }
+            FirewallOp::Confirm { actor, id } => {
+                engine.confirm(&actor, &id).await.map_err(fail)?;
+                json(&serde_json::json!({ "ok": true }))
+            }
+            FirewallOp::Rollback { actor, id } => {
+                engine.rollback(&actor, &id).await.map_err(fail)?;
+                json(&serde_json::json!({ "ok": true }))
+            }
+            FirewallOp::Discard { actor } => {
+                engine.discard_pending(&actor, CATEGORY).map_err(fail)?;
+                json(&serde_json::json!({ "ok": true }))
+            }
+        }
+    }
+}

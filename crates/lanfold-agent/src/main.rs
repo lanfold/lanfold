@@ -4,30 +4,79 @@
 mod run {
     use std::path::PathBuf;
     use std::process::ExitCode;
-    use std::time::Duration;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use lanfold_agent::agent::{Agent, SAMPLE_EVERY};
     use lanfold_agent::server;
+    use lanfold_core::apply::{Applier, Engine, Tick};
+    use lanfold_core::audit::FileAudit;
+    use lanfold_core::store::StateStore;
 
     const DEFAULT_SOCKET: &str = "/run/lanfold/agent.sock";
+    const DEFAULT_STATE_DIR: &str = "/etc/lanfold/state";
+    const DEFAULT_AUDIT_LOG: &str = "/var/lib/lanfold/audit.log";
+    const DEFAULT_CONFIRM_WINDOW_S: u64 = 90;
     const REDETECT_EVERY: Duration = Duration::from_secs(300);
+    const TICK_EVERY: Duration = Duration::from_secs(1);
+
+    struct Options {
+        socket: PathBuf,
+        state_dir: PathBuf,
+        audit_log: PathBuf,
+        confirm_window: Duration,
+    }
 
     fn usage() {
-        eprintln!("usage: lanfold-agent [--socket PATH]   (default {DEFAULT_SOCKET})");
+        eprintln!(
+            "usage: lanfold-agent [--socket PATH] [--state-dir DIR] [--audit-log FILE] [--confirm-window SECONDS]\n\
+             defaults: {DEFAULT_SOCKET}, {DEFAULT_STATE_DIR}, {DEFAULT_AUDIT_LOG}, {DEFAULT_CONFIRM_WINDOW_S}"
+        );
+    }
+
+    fn parse() -> Option<Options> {
+        let mut o = Options {
+            socket: PathBuf::from(DEFAULT_SOCKET),
+            state_dir: PathBuf::from(DEFAULT_STATE_DIR),
+            audit_log: PathBuf::from(DEFAULT_AUDIT_LOG),
+            confirm_window: Duration::from_secs(DEFAULT_CONFIRM_WINDOW_S),
+        };
+        let mut args = std::env::args().skip(1);
+        while let Some(a) = args.next() {
+            let value = args.next()?;
+            match a.as_str() {
+                "--socket" => o.socket = PathBuf::from(value),
+                "--state-dir" => o.state_dir = PathBuf::from(value),
+                "--audit-log" => o.audit_log = PathBuf::from(value),
+                "--confirm-window" => {
+                    let s: u64 = value.parse().ok().filter(|s| (5..=3600).contains(s))?;
+                    o.confirm_window = Duration::from_secs(s);
+                }
+                _ => return None,
+            }
+        }
+        Some(o)
+    }
+
+    fn engine(o: &Options) -> Engine {
+        #[cfg(all(target_os = "linux", feature = "backend-nft"))]
+        let appliers: Vec<Arc<dyn Applier>> =
+            vec![Arc::new(lanfold_backend_nft::NftApplier::system())];
+        #[cfg(not(all(target_os = "linux", feature = "backend-nft")))]
+        let appliers: Vec<Arc<dyn Applier>> = Vec::new();
+        Engine::new(
+            appliers,
+            StateStore::new(&o.state_dir),
+            Arc::new(FileAudit::new(&o.audit_log)),
+            o.confirm_window,
+        )
     }
 
     pub fn main() -> ExitCode {
-        let mut socket = PathBuf::from(DEFAULT_SOCKET);
-        let mut args = std::env::args().skip(1);
-        while let Some(a) = args.next() {
-            match (a.as_str(), args.next()) {
-                ("--socket", Some(p)) => socket = PathBuf::from(p),
-                _ => {
-                    usage();
-                    return ExitCode::from(2);
-                }
-            }
-        }
+        let Some(opts) = parse() else {
+            usage();
+            return ExitCode::from(2);
+        };
         let rt = match tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -40,17 +89,37 @@ mod run {
             }
         };
         rt.block_on(async move {
-            let listener = match server::bind(&socket).await {
+            let engine = Arc::new(engine(&opts));
+            // An apply that was waiting for confirmation when the last agent died
+            // (crash, reboot) is undone before anything else happens.
+            match engine.recover().await {
+                Ok(true) => eprintln!(
+                    "lanfold-agent: rolled back an unconfirmed apply from the previous run"
+                ),
+                Ok(false) => {}
+                Err(e) => {
+                    eprintln!("lanfold-agent: recovery failed, check the firewall by hand: {e}")
+                }
+            }
+            let listener = match server::bind(&opts.socket).await {
                 Ok(l) => l,
                 Err(e) => {
-                    eprintln!("lanfold-agent: cannot listen on {}: {e}", socket.display());
+                    eprintln!(
+                        "lanfold-agent: cannot listen on {}: {e}",
+                        opts.socket.display()
+                    );
                     return ExitCode::FAILURE;
                 }
             };
-            let agent = Agent::new();
+            let agent = Agent::new().with_engine(engine.clone());
             agent.refresh_platform().await;
             agent.sample();
-            eprintln!("lanfold-agent: listening on {}", socket.display());
+            eprintln!(
+                "lanfold-agent: listening on {} (state {}, audit {})",
+                opts.socket.display(),
+                opts.state_dir.display(),
+                opts.audit_log.display()
+            );
 
             let sampler = agent.clone();
             tokio::spawn(async move {
@@ -69,12 +138,23 @@ mod run {
                     detector.refresh_platform().await;
                 }
             });
+            // The confirmation timer lives here, not in the browser.
+            let timer = engine.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(TICK_EVERY);
+                loop {
+                    tick.tick().await;
+                    if let Tick::RolledBack(why) = timer.tick(Instant::now()).await {
+                        eprintln!("lanfold-agent: rolled back an apply: {why}");
+                    }
+                }
+            });
 
             tokio::select! {
                 () = server::serve(listener, agent) => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
-            let _ = std::fs::remove_file(&socket);
+            let _ = std::fs::remove_file(&opts.socket);
             ExitCode::SUCCESS
         })
     }

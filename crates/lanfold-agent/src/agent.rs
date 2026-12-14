@@ -15,7 +15,7 @@ use lanfold_proto::api::{
     Overview, ProcessInfo, ProcessList, ProcessSummary, ServiceEntry, StorageEntry, TopProcess,
     Traffic, WanSummary, Wifi, Zone,
 };
-use lanfold_proto::rpc::{LogQuery, MetricsQuery, Request, Response, method};
+use lanfold_proto::rpc::{FirewallOp, LogQuery, MetricsQuery, Request, Response, method};
 use lanfold_proto::time::rfc3339_utc;
 use serde::Serialize;
 
@@ -69,6 +69,8 @@ struct Sampler {
 pub struct Agent {
     sampler: Arc<Mutex<Sampler>>,
     platform: Arc<Mutex<Option<Arc<PlatformInfo>>>>,
+    /// The apply engine; without one the write methods answer "unavailable".
+    pub(crate) engine: Option<Arc<lanfold_core::apply::Engine>>,
 }
 
 fn read(path: &str) -> Option<String> {
@@ -139,6 +141,17 @@ fn json<T: Serialize>(v: &T) -> Result<serde_json::Value, ApiError> {
 impl Agent {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enables the firewall methods, backed by this apply engine.
+    #[must_use]
+    pub fn with_engine(mut self, engine: Arc<lanfold_core::apply::Engine>) -> Self {
+        self.engine = Some(engine);
+        self
+    }
+
+    pub fn engine(&self) -> Option<&Arc<lanfold_core::apply::Engine>> {
+        self.engine.as_ref()
     }
 
     /// Detects the platform (reads files and asks D-Bus), off the async threads.
@@ -269,6 +282,10 @@ impl Agent {
                 Err(e) => Err(bad_params(&e)),
             },
             method::PROCESSES => self.processes().await.and_then(|v| json(&v)),
+            method::FIREWALL => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
+                Ok(op) => self.firewall(op).await,
+                Err(e) => Err(bad_params(&e)),
+            },
             method::METRICS => match serde_json::from_value::<MetricsQuery>(req.params.clone()) {
                 Ok(q) => json(&self.metrics(q)),
                 Err(e) => Err(bad_params(&e)),

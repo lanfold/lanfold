@@ -58,6 +58,9 @@ pub mod method {
     pub const PROCESSES: &str = "processes";
     /// Params: [`super::MetricsQuery`].
     pub const METRICS: &str = "metrics";
+    /// Params: [`super::FirewallOp`]. The only methods that change the system
+    /// are the ones behind this name, and they go through the apply engine.
+    pub const FIREWALL: &str = "firewall";
 }
 
 /// Parameters of [`method::LOGS`].
@@ -81,4 +84,36 @@ pub struct LogQuery {
 pub struct MetricsQuery {
     pub since_ms: u64,
     pub limit: usize,
+}
+
+/// Parameters of [`method::FIREWALL`]. `actor` is the signed-in user the web
+/// server acts for; it ends up in the audit log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum FirewallOp {
+    /// The applied configuration, the pending one and any apply waiting for confirmation.
+    Get,
+    /// Saves a pending configuration without touching the system.
+    Save {
+        actor: String,
+        config: serde_json::Value,
+    },
+    /// What applying the pending configuration would change.
+    Plan,
+    /// Puts the pending configuration on the system and opens the confirmation window.
+    Apply {
+        actor: String,
+    },
+    Confirm {
+        actor: String,
+        id: String,
+    },
+    Rollback {
+        actor: String,
+        id: String,
+    },
+    /// Throws the pending configuration away.
+    Discard {
+        actor: String,
+    },
 }
