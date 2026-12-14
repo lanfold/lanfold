@@ -1,0 +1,646 @@
+//! End-to-end tests of the HTTP layer against a fake agent.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Method, Request, Response, StatusCode, header};
+use futures_util::future::BoxFuture;
+use lanfold_proto::api::{ApiError, Role};
+use lanfold_web::agent::{AgentApi, unavailable};
+use lanfold_web::app::{AppState, router};
+use lanfold_web::assets::Assets;
+use lanfold_web::users::{UserRecord, UsersFile, hash_password};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct FakeAgent {
+    down: AtomicBool,
+}
+
+impl AgentApi for FakeAgent {
+    fn call(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, ApiError>> {
+        let down = self.down.load(Ordering::Relaxed);
+        let method = method.to_owned();
+        Box::pin(async move {
+            if down {
+                return Err(unavailable());
+            }
+            match method.as_str() {
+                "host" => Ok(json!({ "hostname": "gw", "address": "10.0.0.1" })),
+                "logs" if params["source"] == "bogus" => {
+                    Err(ApiError::new("bad_params", "error.not_found"))
+                }
+                "logs" => Ok(json!({ "echo": params })),
+                "metrics" => Ok(json!([
+                    { "t": 1000, "traffic": {}, "load": [0.1, 0.2, 0.3],
+                      "conn": { "tcp": 1, "udp": 2, "other": 0 },
+                      "wifi": { "signal": 0.0, "noise": 0.0, "bitrate": 0.0 } }
+                ])),
+                other => Ok(json!({ "method": other })),
+            }
+        })
+    }
+}
+
+struct Harness {
+    app: Router,
+    agent: Arc<FakeAgent>,
+    dir: PathBuf,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn harness(name: &str) -> Harness {
+    let dir = std::env::temp_dir().join(format!("lanfold-http-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("www/assets")).expect("mkdir");
+    std::fs::write(
+        dir.join("www/index.html"),
+        "<!doctype html><title>app</title>",
+    )
+    .expect("index");
+    std::fs::write(dir.join("www/assets/app-1.js"), "console.log(1)").expect("js");
+    std::fs::write(dir.join("secret.txt"), "top secret").expect("secret");
+    let users = UsersFile {
+        users: vec![UserRecord {
+            name: "armzi".into(),
+            role: Role::Admin,
+            password_hash: hash_password("correct horse").expect("hash"),
+        }],
+    };
+    users.save(&dir.join("users.toml")).expect("users");
+    let agent = Arc::new(FakeAgent::default());
+    let state = AppState::new(
+        agent.clone(),
+        dir.join("users.toml"),
+        Assets::Dir(dir.join("www")),
+        false,
+        8080,
+    );
+    Harness {
+        app: router(state),
+        agent,
+        dir,
+    }
+}
+
+async fn send(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    csrf: Option<&str>,
+    body: Option<Value>,
+) -> Response<Body> {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(c) = cookie {
+        req = req.header(header::COOKIE, c);
+    }
+    if let Some(t) = csrf {
+        req = req.header("x-csrf-token", t);
+    }
+    let req = match body {
+        Some(b) => req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(b.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .expect("request");
+    app.clone().oneshot(req).await.expect("response")
+}
+
+async fn json_body(res: Response<Body>) -> Value {
+    let bytes = to_bytes(res.into_body(), 1 << 20).await.expect("body");
+    serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Logs in and returns (cookie header value, csrf token).
+async fn login(app: &Router) -> (String, String) {
+    let res = send(
+        app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "armzi", "password": "correct horse" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let set = res
+        .headers()
+        .get(header::SET_COOKIE)
+        .expect("set-cookie")
+        .to_str()
+        .expect("ascii")
+        .to_owned();
+    let cookie = set.split(';').next().expect("pair").to_owned();
+    let body = json_body(res).await;
+    (
+        cookie,
+        body["csrf_token"].as_str().expect("csrf").to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn api_requires_a_session() {
+    let h = harness("unauth");
+    for uri in [
+        "/api/v1/host",
+        "/api/v1/overview",
+        "/api/v1/logs",
+        "/api/v1/nonsense",
+        "/api/v1/stream/metrics",
+    ] {
+        let res = send(&h.app, Method::GET, uri, None, None, None).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{uri}");
+        let b = json_body(res).await;
+        assert_eq!(b["code"], "unauthenticated");
+        assert_eq!(b["message_key"], "error.unauthenticated");
+    }
+    let res = send(&h.app, Method::GET, "/api/v1/session", None, None, None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn login_sets_a_hardened_cookie_and_returns_the_session() {
+    let h = harness("login");
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "armzi", "password": "correct horse" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let cookie = res.headers()[header::SET_COOKIE]
+        .to_str()
+        .expect("ascii")
+        .to_owned();
+    assert!(cookie.starts_with("lf_session="), "{cookie}");
+    for attr in ["HttpOnly", "SameSite=Strict", "Path=/"] {
+        assert!(cookie.contains(attr), "{cookie} lacks {attr}");
+    }
+    assert!(!cookie.contains("Secure"), "plain HTTP must not set Secure");
+    let b = json_body(res).await;
+    assert_eq!(
+        b["user"],
+        json!({ "name": "armzi", "role": "admin", "via": "password" })
+    );
+    assert_eq!(b["csrf_token"].as_str().map(str::len), Some(64));
+}
+
+#[tokio::test]
+async fn wrong_credentials_are_refused_without_hinting_which_part() {
+    let h = harness("wrong");
+    for (u, p) in [
+        ("armzi", "nope"),
+        ("ghost", "correct horse"),
+        ("", ""),
+        ("armzi", ""),
+    ] {
+        let res = send(
+            &h.app,
+            Method::POST,
+            "/api/v1/session",
+            None,
+            None,
+            Some(json!({ "username": u, "password": p })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{u}/{p}");
+        assert!(res.headers().get(header::SET_COOKIE).is_none());
+        assert_eq!(json_body(res).await["code"], "invalid_credentials");
+    }
+}
+
+#[tokio::test]
+async fn five_failures_lock_the_account_even_for_the_right_password() {
+    let h = harness("lock");
+    let bad = || Some(json!({ "username": "armzi", "password": "bad" }));
+    for _ in 0..5 {
+        let res = send(&h.app, Method::POST, "/api/v1/session", None, None, bad()).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session",
+        None,
+        None,
+        Some(json!({ "username": "armzi", "password": "correct horse" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    let b = json_body(res).await;
+    assert_eq!(b["code"], "locked");
+    assert!(
+        b["params"]["seconds"]
+            .as_u64()
+            .is_some_and(|s| (1..=61).contains(&s))
+    );
+}
+
+#[tokio::test]
+async fn session_restores_and_proxies_agent_data() {
+    let h = harness("proxy");
+    let (cookie, _) = login(&h.app).await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/session",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_body(res).await["user"]["name"], "armzi");
+
+    for (uri, method) in [
+        ("/api/v1/host", "host"),
+        ("/api/v1/overview", "overview"),
+        ("/api/v1/platform", "platform"),
+        ("/api/v1/backends", "backends"),
+        ("/api/v1/interfaces", "interfaces"),
+        ("/api/v1/processes", "processes"),
+    ] {
+        let res = send(&h.app, Method::GET, uri, Some(&cookie), None, None).await;
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            json_body(res).await,
+            if method == "host" {
+                json!({ "hostname": "gw", "address": "10.0.0.1" })
+            } else {
+                json!({ "method": method })
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn logs_query_is_validated_and_forwarded() {
+    let h = harness("logs");
+    let (cookie, _) = login(&h.app).await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/logs?source=kernel&unit=ssh&level=warn&range=15m&q=disk%20full",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(res).await["echo"],
+        json!({ "source": "kernel", "unit": "ssh", "level": "warn", "range": "15m", "q": "disk full" })
+    );
+    // Defaults when nothing is given.
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/logs",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(json_body(res).await["echo"]["range"], "1h");
+    // The agent's validation error becomes a 400.
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/logs?source=bogus",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_body(res).await["code"], "bad_params");
+}
+
+#[tokio::test]
+async fn metrics_history_accepts_known_ranges_only() {
+    let h = harness("history");
+    let (cookie, _) = login(&h.app).await;
+    for r in ["1h", "24h", "7d"] {
+        let res = send(
+            &h.app,
+            Method::GET,
+            &format!("/api/v1/metrics/history?range={r}"),
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK, "{r}");
+        assert_eq!(json_body(res).await[0]["t"], 1000);
+    }
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/metrics/history?range=1y",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn agent_outage_is_a_503_with_a_translatable_key() {
+    let h = harness("down");
+    let (cookie, _) = login(&h.app).await;
+    h.agent.down.store(true, Ordering::Relaxed);
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/overview",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(res).await["message_key"],
+        "error.agent_unavailable"
+    );
+    // The login page still works and still shows a host name.
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/login-options",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let b = json_body(res).await;
+    assert!(b["host"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(b["address"], "");
+}
+
+#[tokio::test]
+async fn login_options_are_public() {
+    let h = harness("options");
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/login-options",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(res).await,
+        json!({ "host": "gw", "address": "10.0.0.1:8080", "tailscale": null })
+    );
+}
+
+#[tokio::test]
+async fn state_changing_requests_need_the_csrf_token() {
+    let h = harness("csrf");
+    let (cookie, csrf) = login(&h.app).await;
+
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/session",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(res).await["code"], "csrf");
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/session",
+        Some(&cookie),
+        Some("wrong"),
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    // Still signed in after the failed attempts.
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/session",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // A mutating call to a protected route is checked before it is routed.
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/processes/1/signal",
+        Some(&cookie),
+        None,
+        Some(json!({ "signal": "KILL" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(res).await["code"], "csrf");
+    // With the token it is refused because the panel is read-only.
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/processes/1/signal",
+        Some(&cookie),
+        Some(&csrf),
+        Some(json!({ "signal": "KILL" })),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(res).await["code"], "read_only");
+
+    // Logout with the token ends the session and clears the cookie.
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/session",
+        Some(&cookie),
+        Some(&csrf),
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[header::SET_COOKIE]
+            .to_str()
+            .expect("ascii")
+            .contains("Max-Age=0")
+    );
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/host",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_forged_cookie_is_not_a_session() {
+    let h = harness("forged");
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/host",
+        Some("lf_session=0000"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn unknown_api_paths_are_404_once_signed_in() {
+    let h = harness("unknown");
+    let (cookie, _) = login(&h.app).await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/nonsense",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_body(res).await["message_key"], "error.not_found");
+    // Tailscale sign-in is not available yet.
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/session/tailscale",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn frontend_is_served_with_spa_fallback_and_no_path_escape() {
+    let h = harness("static");
+    let res = send(&h.app, Method::GET, "/", None, None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html");
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+    assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(res.headers()["x-frame-options"], "DENY");
+
+    // A client-side route gets the app shell.
+    let res = send(&h.app, Method::GET, "/overview", None, None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_body(res).await, "<!doctype html><title>app</title>");
+
+    // Hashed assets are cached forever; missing files are real 404s.
+    let res = send(&h.app, Method::GET, "/assets/app-1.js", None, None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "text/javascript");
+    assert!(
+        res.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .expect("ascii")
+            .contains("immutable")
+    );
+    let res = send(&h.app, Method::GET, "/assets/missing.js", None, None, None).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // Nothing outside the web root is reachable.
+    for uri in [
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+        "/assets/../../secret.txt",
+        "/..%2fsecret.txt",
+    ] {
+        let res = send(&h.app, Method::GET, uri, None, None, None).await;
+        let body = json_body(res).await;
+        assert!(
+            !body.to_string().contains("top secret"),
+            "{uri} leaked the file"
+        );
+    }
+}
+
+#[tokio::test]
+async fn metrics_stream_sends_a_snapshot_then_ends_with_the_session() {
+    use futures_util::StreamExt;
+    let h = harness("sse");
+    let (cookie, csrf) = login(&h.app).await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/stream/metrics",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .expect("ascii")
+            .starts_with("text/event-stream")
+    );
+    let mut body = res.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .expect("snapshot arrives")
+        .expect("a chunk")
+        .expect("no error");
+    let text = String::from_utf8_lossy(&first).into_owned();
+    assert!(text.contains("event: snapshot"), "{text}");
+    assert!(text.contains("\"tcp\":1"), "{text}");
+
+    // Signing out ends the stream (within one tick) instead of leaking data.
+    let res = send(
+        &h.app,
+        Method::DELETE,
+        "/api/v1/session",
+        Some(&cookie),
+        Some(&csrf),
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let ended = tokio::time::timeout(Duration::from_secs(6), async {
+        while let Some(chunk) = body.next().await {
+            let t = String::from_utf8_lossy(&chunk.expect("chunk")).into_owned();
+            assert!(!t.contains("event: point"), "data after logout: {t}");
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the stream did not end after logout");
+}

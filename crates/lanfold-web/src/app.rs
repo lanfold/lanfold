@@ -1,0 +1,490 @@
+//! The HTTP application: `/api/v1`, sessions, CSRF and the frontend.
+
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::extract::{Query, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, SET_COOKIE};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream::{self, Stream, StreamExt};
+use lanfold_proto::api::{ApiError, LoginOptions, LoginVia, MetricPoint, Session, SessionUser};
+use lanfold_proto::rpc::{LogQuery, MetricsQuery, method};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::agent::{AgentApi, unavailable};
+use crate::assets::Assets;
+use crate::auth::{self, Active, LoginLimiter, Sessions};
+use crate::users::UsersFile;
+
+const CSRF_HEADER: &str = "x-csrf-token";
+/// Points sent when a realtime stream starts: three minutes at one per 2 s.
+const STREAM_SNAPSHOT: usize = 90;
+const STREAM_EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Clone)]
+pub struct AppState(Arc<Inner>);
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState").finish_non_exhaustive()
+    }
+}
+
+struct Inner {
+    agent: Arc<dyn AgentApi>,
+    users_file: PathBuf,
+    sessions: Sessions,
+    limiter: LoginLimiter,
+    secure_cookie: bool,
+    port: u16,
+    assets: Assets,
+}
+
+impl AppState {
+    pub fn new(
+        agent: Arc<dyn AgentApi>,
+        users_file: PathBuf,
+        assets: Assets,
+        secure_cookie: bool,
+        port: u16,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            agent,
+            users_file,
+            sessions: Sessions::default(),
+            limiter: LoginLimiter::default(),
+            secure_cookie,
+            port,
+            assets,
+        }))
+    }
+}
+
+/// An API error with the HTTP status it is sent with.
+struct Failure(StatusCode, ApiError);
+
+impl Failure {
+    fn new(status: StatusCode, code: &str, key: &str) -> Self {
+        Self(status, ApiError::new(code, key))
+    }
+}
+
+impl From<ApiError> for Failure {
+    fn from(e: ApiError) -> Self {
+        let status = match e.code.as_str() {
+            "bad_params" => StatusCode::BAD_REQUEST,
+            "unknown_method" => StatusCode::NOT_FOUND,
+            "agent_unavailable" | "logs_unavailable" => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self(status, e)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (self.0, Json(self.1)).into_response()
+    }
+}
+
+fn unauthenticated() -> Failure {
+    Failure::new(
+        StatusCode::UNAUTHORIZED,
+        "unauthenticated",
+        "error.unauthenticated",
+    )
+}
+
+fn not_found() -> Failure {
+    Failure::new(StatusCode::NOT_FOUND, "not_found", "error.not_found")
+}
+
+pub fn router(state: AppState) -> Router {
+    let public = Router::new()
+        .route("/login-options", get(login_options))
+        .route(
+            "/session",
+            get(session_get).post(session_login).delete(session_logout),
+        )
+        // Tailscale sign-in is not implemented yet.
+        .route("/session/tailscale", post(|| async { not_found() }));
+
+    let protected = Router::new()
+        .route("/host", get(|s| proxy(s, method::HOST)))
+        .route("/overview", get(|s| proxy(s, method::OVERVIEW)))
+        .route("/platform", get(|s| proxy(s, method::PLATFORM)))
+        .route("/backends", get(|s| proxy(s, method::BACKENDS)))
+        .route("/interfaces", get(|s| proxy(s, method::INTERFACES)))
+        .route("/processes", get(|s| proxy(s, method::PROCESSES)))
+        .route("/logs", get(logs))
+        .route("/metrics/history", get(metrics_history))
+        .route("/stream/metrics", get(stream_metrics))
+        // The panel is read-only until the write path (M3) exists.
+        .route(
+            "/processes/{pid}/signal",
+            post(|| async { Failure::new(StatusCode::FORBIDDEN, "read_only", "error.forbidden") }),
+        )
+        .fallback(|| async { not_found() })
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_session,
+        ));
+
+    Router::new()
+        .nest("/api/v1", public.merge(protected))
+        .fallback(static_files)
+        .layer(middleware::map_response(security_headers))
+        .with_state(state)
+}
+
+async fn security_headers(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    for (k, v) in [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "same-origin"),
+    ] {
+        h.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
+    }
+    res
+}
+
+// ───────────────────────── sessions ─────────────────────────
+
+fn token_of(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(COOKIE)?.to_str().ok()?;
+    auth::cookie_value(raw, auth::COOKIE).map(str::to_owned)
+}
+
+fn session_cookie(state: &AppState, value: &str, max_age: u64) -> HeaderValue {
+    let secure = if state.0.secure_cookie {
+        "; Secure"
+    } else {
+        ""
+    };
+    HeaderValue::from_str(&format!(
+        "{}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
+        auth::COOKIE
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+fn csrf_ok(headers: &HeaderMap, active: &Active) -> bool {
+    headers
+        .get(CSRF_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| auth::constant_time_eq(v, &active.csrf))
+}
+
+async fn require_session(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let Some(active) = token_of(req.headers()).and_then(|t| state.0.sessions.touch(&t)) else {
+        return unauthenticated().into_response();
+    };
+    if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && !csrf_ok(req.headers(), &active)
+    {
+        return Failure::new(StatusCode::FORBIDDEN, "csrf", "error.csrf").into_response();
+    }
+    next.run(req).await
+}
+
+fn session_body(active: &Active) -> Session {
+    Session {
+        user: active.user.clone(),
+        csrf_token: active.csrf.clone(),
+    }
+}
+
+async fn session_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Session>, Failure> {
+    let active = token_of(&headers)
+        .and_then(|t| state.0.sessions.touch(&t))
+        .ok_or_else(unauthenticated)?;
+    Ok(Json(session_body(&active)))
+}
+
+#[derive(Deserialize)]
+struct LoginBody {
+    username: String,
+    password: String,
+}
+
+async fn session_login(
+    State(state): State<AppState>,
+    Json(body): Json<LoginBody>,
+) -> Result<Response, Failure> {
+    let invalid = || {
+        Failure::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "error.invalid_credentials",
+        )
+    };
+    let name = body.username.trim().to_owned();
+    if name.is_empty() || body.password.is_empty() || name.len() > 64 || body.password.len() > 1024
+    {
+        return Err(invalid());
+    }
+    if let Err(seconds) = state.0.limiter.check(&name) {
+        return Err(Failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            ApiError::new("locked", "error.locked").with_param("seconds", seconds),
+        ));
+    }
+
+    let path = state.0.users_file.clone();
+    let password = body.password;
+    let who = name.clone();
+    // argon2 is deliberately slow: keep it off the async threads.
+    let verified = tokio::task::spawn_blocking(move || {
+        UsersFile::load(&path).map(|f| f.verify(&who, &password).map(|u| u.role))
+    })
+    .await
+    .map_err(|_| Failure::from(unavailable()))?
+    .map_err(|e| {
+        Failure::from(
+            ApiError::new("users_unreadable", "error.agent_unavailable").with_detail(e.to_string()),
+        )
+    })?;
+
+    let Some(role) = verified else {
+        state.0.limiter.failure(&name);
+        return Err(invalid());
+    };
+    state.0.limiter.success(&name);
+    let (token, active) = state
+        .0
+        .sessions
+        .create(SessionUser {
+            name,
+            role,
+            via: LoginVia::Password,
+        })
+        .map_err(|e| {
+            Failure::from(
+                ApiError::new("internal", "error.agent_unavailable").with_detail(e.to_string()),
+            )
+        })?;
+
+    let mut res = Json(session_body(&active)).into_response();
+    res.headers_mut().insert(
+        SET_COOKIE,
+        session_cookie(&state, &token, auth::IDLE_TIMEOUT.as_secs()),
+    );
+    Ok(res)
+}
+
+async fn session_logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let token = token_of(&headers).ok_or_else(unauthenticated)?;
+    let active = state.0.sessions.touch(&token).ok_or_else(unauthenticated)?;
+    if !csrf_ok(&headers, &active) {
+        return Err(Failure::new(StatusCode::FORBIDDEN, "csrf", "error.csrf"));
+    }
+    state.0.sessions.remove(&token);
+    let mut res = Json(json!({ "ok": true })).into_response();
+    res.headers_mut()
+        .insert(SET_COOKIE, session_cookie(&state, "", 0));
+    Ok(res)
+}
+
+async fn login_options(State(state): State<AppState>) -> Json<LoginOptions> {
+    let host = state.0.agent.call(method::HOST, Value::Null).await.ok();
+    let text = |k: &str| {
+        host.as_ref()
+            .and_then(|h| h.get(k))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let hostname = text("hostname")
+        .or_else(|| {
+            std::fs::read_to_string("/proc/sys/kernel/hostname")
+                .ok()
+                .map(|s| s.trim().to_owned())
+        })
+        .unwrap_or_else(|| "lanfold".to_owned());
+    let address = text("address")
+        .filter(|a| !a.is_empty())
+        .map(|a| format!("{a}:{}", state.0.port))
+        .unwrap_or_default();
+    Json(LoginOptions {
+        host: hostname,
+        address,
+        tailscale: None,
+    })
+}
+
+// ───────────────────────── data ─────────────────────────
+
+async fn proxy(State(state): State<AppState>, name: &'static str) -> Result<Json<Value>, Failure> {
+    Ok(Json(state.0.agent.call(name, Value::Null).await?))
+}
+
+#[derive(Deserialize)]
+struct LogParams {
+    source: Option<String>,
+    unit: Option<String>,
+    level: Option<String>,
+    range: Option<String>,
+    q: Option<String>,
+}
+
+async fn logs(
+    State(state): State<AppState>,
+    Query(p): Query<LogParams>,
+) -> Result<Json<Value>, Failure> {
+    let q = LogQuery {
+        source: p.source.unwrap_or_else(|| "system".to_owned()),
+        unit: p.unit.unwrap_or_else(|| "all".to_owned()),
+        level: p.level.unwrap_or_else(|| "all".to_owned()),
+        range: p.range.unwrap_or_else(|| "1h".to_owned()),
+        q: p.q.unwrap_or_default().chars().take(200).collect(),
+    };
+    let params = serde_json::to_value(q).map_err(|_| Failure::from(unavailable()))?;
+    Ok(Json(state.0.agent.call(method::LOGS, params).await?))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+#[derive(Deserialize)]
+struct HistoryParams {
+    range: Option<String>,
+}
+
+/// The agent keeps the last hour in memory; longer ranges return what it has
+/// until metrics are persisted (a later milestone).
+async fn metrics_history(
+    State(state): State<AppState>,
+    Query(p): Query<HistoryParams>,
+) -> Result<Json<Value>, Failure> {
+    let span_ms: u64 = match p.range.as_deref().unwrap_or("1h") {
+        "1h" => 3_600_000,
+        "24h" => 86_400_000,
+        "7d" => 604_800_000,
+        _ => {
+            return Err(Failure::new(
+                StatusCode::BAD_REQUEST,
+                "bad_params",
+                "error.not_found",
+            ));
+        }
+    };
+    let params = serde_json::to_value(MetricsQuery {
+        since_ms: now_ms().saturating_sub(span_ms),
+        limit: 100_000,
+    })
+    .map_err(|_| Failure::from(unavailable()))?;
+    Ok(Json(state.0.agent.call(method::METRICS, params).await?))
+}
+
+/// Server-sent events: a `snapshot` of the recent points, then one `point`
+/// event per new sample. The stream ends when the session does.
+async fn stream_metrics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let token = token_of(&headers).unwrap_or_default();
+    let agent = Arc::clone(&state.0.agent);
+    let st = Arc::clone(&state.0);
+
+    let fetch = move |since_ms: u64, limit: usize| {
+        let agent = Arc::clone(&agent);
+        async move {
+            let params = serde_json::to_value(MetricsQuery { since_ms, limit }).ok()?;
+            let v = agent.call(method::METRICS, params).await.ok()?;
+            serde_json::from_value::<Vec<MetricPoint>>(v).ok()
+        }
+    };
+
+    // State: (last point time, whether the snapshot was sent).
+    let events = stream::unfold((0u64, false), move |(last, sent)| {
+        let fetch = fetch.clone();
+        let st = Arc::clone(&st);
+        let token = token.clone();
+        async move {
+            if sent {
+                tokio::time::sleep(STREAM_EVERY).await;
+            }
+            // Signed out or expired: end the stream; the client reconnects and gets a 401.
+            st.sessions.touch(&token)?;
+            let (events, last) = if sent {
+                let points = fetch(last, 10).await.unwrap_or_default();
+                let last = points.last().map_or(last, |p| p.t);
+                let ev: Vec<Event> = points
+                    .iter()
+                    .filter_map(|p| Event::default().event("point").json_data(p).ok())
+                    .collect();
+                (ev, last)
+            } else {
+                let points = fetch(0, STREAM_SNAPSHOT).await.unwrap_or_default();
+                let last = points.last().map_or(0, |p| p.t);
+                let ev = Event::default()
+                    .event("snapshot")
+                    .json_data(&points)
+                    .into_iter()
+                    .collect();
+                (ev, last)
+            };
+            Some((stream::iter(events.into_iter().map(Ok)), (last, true)))
+        }
+    })
+    .flatten();
+
+    Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+// ───────────────────────── frontend ─────────────────────────
+
+async fn static_files(State(state): State<AppState>, uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let asset = if path.is_empty() {
+        None
+    } else {
+        state.0.assets.get(path)
+    };
+    let (asset, immutable) = match asset {
+        Some(a) => (a, path.starts_with("assets/")),
+        // A path with an extension is a missing file; anything else is a
+        // client-side route and gets the app shell.
+        None if path.rsplit('/').next().is_some_and(|f| f.contains('.')) => {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        None => match state.0.assets.get("index.html") {
+            Some(a) => (a, false),
+            None => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The frontend is not built into this binary: run `pnpm build` in web/ and rebuild, or start with --web-root.",
+                )
+                    .into_response();
+            }
+        },
+    };
+    let cache = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    Response::builder()
+        .header(CONTENT_TYPE, asset.mime)
+        .header(CACHE_CONTROL, cache)
+        .body(Body::from(asset.body.into_owned()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
