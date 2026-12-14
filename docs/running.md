@@ -28,7 +28,7 @@ message. For frontend work, `--web-root web/dist` serves the files from disk ins
 ## Start
 
 ```sh
-# 1. the agent (as root in production; any user works for trying it out, with less to read)
+# 1. the agent (as root in production; any user works for trying the read-only pages)
 lanfold-agent --socket /run/lanfold/agent.sock
 
 # 2. a user (the password is read from the first line of stdin, at least 8 characters)
@@ -53,10 +53,55 @@ Settings can also live in `[web]` of `/etc/lanfold/lanfold.toml` (`listen`, `age
 
 `lanfold-web user list` shows who exists; `user add` on an existing name changes that user's role and password.
 
+The agent also takes `--state-dir` (default `/etc/lanfold/state`: desired state, `pending/`, `history/` and the
+snapshots of an apply that is waiting), `--audit-log` (default `/var/lib/lanfold/audit.log`, mode 0600, one JSON
+object per line) and `--confirm-window SECONDS` (default 90, 5 to 3600).
+
 ## What it does today
 
 Read-only pages: Login, Overview, Realtime graphs, System log, Processes, Interfaces, Backends. Everything else in
 the sidebar answers 404 until its milestone. Process signals are refused (`403 read_only`).
+
+The firewall can be changed through the API (below); its page in the frontend has not been rebuilt for the new
+structured model yet.
+
+## Changing the firewall (M3)
+
+Changes never touch the system until they are applied, and an apply has to be confirmed:
+
+```text
+PUT  /api/v1/firewall/config     save a pending configuration (admin)           -> nothing changes yet
+GET  /api/v1/firewall/plan       what applying it would change
+POST /api/v1/firewall/apply      snapshot, apply, health-check, open the window  -> {id, confirm_within_s}
+POST /api/v1/firewall/confirm    {id} keep it
+POST /api/v1/firewall/rollback   {id} undo it now
+POST /api/v1/firewall/discard    throw the pending configuration away
+GET  /api/v1/firewall/config     {current, pending, waiting}
+```
+
+If nobody confirms within the window (90 s), or the system fails a health check, the **agent** rolls back, so a browser
+that lost its connection because of the change still gets rolled back. The snapshots are on disk while the window is
+open: if the agent crashes or the machine reboots, the next start rolls back first. Every step is in the audit log with
+the user who did it (`system` for the agent's own rollbacks).
+
+Lanfold owns one nftables table, `inet lanfold`, and replaces it in one atomic transaction after checking the script
+with `nft -c`. It never reads, changes or deletes another table, so Docker's, Tailscale's and your own rules keep
+working beside it. The structured model (zones, traffic rules, port forwards, NAT, custom statements) is in
+`lanfold-proto/src/firewall.rs`; "custom statements" may only `add rule|set|map|element inet lanfold ...`.
+
+Only admins can change the firewall; everyone signed in can read it.
+
+## Testing the firewall
+
+These tests change the kernel's ruleset, so they run only in a throwaway network namespace and never on your own
+network (CI uses `unshare --net`; locally use a privileged container with `--network none`):
+
+| What | How |
+|---|---|
+| Rendering and the backend with a scripted `nft` | `cargo test -p lanfold-backend-nft` |
+| The apply engine against the real `nft` | `LANFOLD_TEST_NFT=1 real_nft` (`crates/lanfold-backend-nft/tests/real_nft.rs`) |
+| Real packets through the generated ruleset | `crates/lanfold-backend-nft/tests/packets.sh` |
+| web -> agent -> nft over HTTP, timeout rollback, crash recovery | `tests/e2e/firewall.sh` |
 
 Security properties that are in place and tested (`crates/lanfold-web/tests/http.rs`):
 
@@ -69,12 +114,14 @@ Security properties that are in place and tested (`crates/lanfold-web/tests/http
 
 ## Known limits
 
+- **The firewall is the only thing that can be written**; networks, DHCP/DNS and Wi-Fi are still read-only.
 - **No HTTPS yet.** Do not expose the port beyond a network you trust; use `--secure-cookie` only behind a TLS proxy.
 - The default bind is loopback. The brief's "LAN + Tailscale only" default needs interface awareness and comes later.
 - Sessions, the login limiter and the last hour of metrics are in memory: a restart signs everyone out and empties the
-  graphs. The 24 h / 7 d graph ranges show whatever the agent still holds. SQLite arrives with the audit log.
+  graphs. The 24 h / 7 d graph ranges show whatever the agent still holds. The audit log is a JSON-lines file for now;
+  SQLite (users, sessions, audit, metrics) comes later.
 - The socket is mode `0660` but the agent does not `chown` it to a `lanfold` group yet: run both processes as the same
   user until the packaging sets that up.
-- Roles are stored and shown, but nothing is restricted by role yet (there is nothing to write).
+- Roles: only `admin` may change the firewall. Reading is open to every signed-in user.
 - Logs, storage and service status come from `journalctl`, `df` and `systemctl`; on a machine without them those
   parts of the pages are empty.

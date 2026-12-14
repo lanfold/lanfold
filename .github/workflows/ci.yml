@@ -180,6 +180,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The firewall changes the kernel's ruleset, so it is tested against the real
+  # nftables inside a throwaway network namespace (`unshare --net`), never on the
+  # runner's own network: the engine, real packets between namespaces, and
+  # web -> agent -> nft over HTTP.
+  firewall:
+    name: firewall (real nftables, own network namespace)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables iproute2 netcat-openbsd jq curl
+      - name: Build
+        run: |
+          cargo build -p lanfold-agent -p lanfold-web
+          cargo build -p lanfold-backend-nft --example render
+          cargo test -p lanfold-backend-nft --test real_nft --no-run
+      - name: The apply engine against the real nft
+        run: |
+          exe=$(ls -t target/debug/deps/real_nft-* | grep -v '\.d$' | head -1)
+          sudo env LANFOLD_TEST_NFT=1 unshare --net sh -c "ip link set lo up; $exe --nocapture"
+      - name: Real packets through the generated ruleset
+        run: |
+          sudo env RENDER="$PWD/target/debug/examples/render" CFG="$PWD/crates/lanfold-backend-nft/tests/packets.json" \
+            unshare --net sh crates/lanfold-backend-nft/tests/packets.sh
+      - name: web -> agent -> nft over HTTP, with timeout rollback and crash recovery
+        run: |
+          sudo env WEB="$PWD/target/debug/lanfold-web" AGENT="$PWD/target/debug/lanfold-agent" \
+            CFG="$PWD/crates/lanfold-backend-nft/tests/packets.json" \
+            unshare --net sh tests/e2e/firewall.sh
+
   # Run the static binary inside each supported distro's container image.
   # The binary runs through `docker run` (not `container:`) so JavaScript
   # actions are never needed inside musl-based images such as Alpine.

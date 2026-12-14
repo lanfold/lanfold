@@ -1,12 +1,16 @@
 #!/bin/sh
 # Sends real packets through the ruleset Lanfold generates.
-# Run inside a disposable, privileged container (its own network namespace):
+# Needs root and a disposable network namespace: either a privileged container
 #   docker run --rm --privileged --network none -v <dir with render>:/r:ro \
 #     -v <this dir>:/t:ro <image with nft, iproute2, netcat-openbsd> sh /t/packets.sh
+# or `sudo unshare --net env RENDER=... CFG=... sh packets.sh` (what CI does).
 #
 # Topology: this namespace is the router (eth0 = wan side, eth1 = lan side);
 # namespaces `lan` (10.1.0.2) and `wan` (10.2.0.2) are the hosts behind it.
 set -u
+RENDER=${RENDER:-/r/render}
+CFG=${CFG:-/t/packets.json}
+ip link set lo up 2>/dev/null
 fails=0
 check() { # check <expected: ok|blocked> <name> <command...>
   expect=$1; name=$2; shift 2
@@ -33,7 +37,7 @@ check ok "wan -> router ping" ping_from wan 10.2.0.1
 check ok "wan -> router :8080" port_from wan 10.2.0.1 8080
 check ok "wan -> lan host (forwarded)" ping_from wan 10.1.0.2
 
-/r/render < /t/packets.json > /tmp/ruleset.nft || { echo "FAIL  render"; exit 1; }
+$RENDER < $CFG > /tmp/ruleset.nft || { echo "FAIL  render"; exit 1; }
 nft -f /tmp/ruleset.nft || { echo "FAIL  nft refused the generated ruleset"; cat /tmp/ruleset.nft; exit 1; }
 
 echo "--- with the Lanfold ruleset"

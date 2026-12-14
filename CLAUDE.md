@@ -198,7 +198,7 @@ lanfold/
 - `/etc/lanfold/lanfold.toml` — ตั้งค่าของ Lanfold เอง (port, bind, backend override, ภาษาเริ่มต้น)
 - `/etc/lanfold/state/*.toml` — desired state แยกตามหมวด (network, firewall, dhcp, wifi, ...) · versioned
 - `/var/lib/lanfold/lanfold.db` — SQLite: users, sessions, audit log, metrics rollup, device inventory
-  - ตอนนี้ (M2) ยังไม่มี SQLite: ผู้ใช้อยู่ใน `/var/lib/lanfold/users.toml` (perm 0600, argon2id), session และ metrics 1 ชั่วโมงอยู่ในหน่วยความจำ · ย้ายเข้า SQLite พร้อม audit log เพราะ `rusqlite` (bundled) ต้องใช้ C compiler ซึ่งขัดกับการ cross-compile ด้วย `rust-lld`
+  - ตอนนี้ (M2) ยังไม่มี SQLite: ผู้ใช้อยู่ใน `/var/lib/lanfold/users.toml` (perm 0600, argon2id), session และ metrics 1 ชั่วโมงอยู่ในหน่วยความจำ · ย้ายเข้า SQLite ภายหลัง (audit log เป็นไฟล์ JSON lines `/var/lib/lanfold/audit.log` ไปก่อน) เพราะ `rusqlite` (bundled) ต้องใช้ C compiler ซึ่งขัดกับการ cross-compile ด้วย `rust-lld`
 - `/var/lib/lanfold/snapshots/` — snapshot ก่อน apply ทุกครั้ง (ใช้ rollback + Backup)
 - `/run/lanfold/` — socket, lock, apply handle
 - ทุก path ต้อง configurable (บาง distro ใช้ path ต่างกัน, Alpine ไม่มี `/run` แบบเดียวกันในบางกรณี)
@@ -422,7 +422,7 @@ cargo xtask dev --agent ssh://krisana@gw-pi      # forward unix socket ผ่า
 **M2 — Agent + web skeleton (read-only)** · ทำแล้ว (2026-12-14): agent socket, auth (argon2id, session, CSRF, lockout), Login/Overview/Backends/Interfaces/System log/Processes/Realtime graphs ใช้งานจริงบน Raspberry Pi 3 · ยังไม่ทำ: HTTPS, bind ตาม LAN/Tailscale อัตโนมัติ, SQLite, RBAC ต่อหน้า, Tailscale sign-in, metrics เกิน 1 ชั่วโมง — ดู `docs/running.md`
 - agent socket + auth + หน้า Login, Overview, Backends, Interfaces (อ่านอย่างเดียว), System log, Processes · realtime graph
 
-**M3 — Network write path**
+**M3 — Network write path** · ทำแล้ว (2026-12-15): apply/rollback engine เต็มรูป (`lanfold-core`: pending, plan, snapshot, apply ตามลำดับ dependency, หน้าต่างยืนยันที่ตัวจับเวลาอยู่ใน agent, rollback อัตโนมัติเมื่อ health ล้ม/หมดเวลา, กู้คืนหลัง crash, audit log) + firewall nftables บน `inet lanfold` (โมเดลเชิงโครงสร้างใน `lanfold-proto/src/firewall.rs`) + API `/api/v1/firewall/*` (เขียนได้เฉพาะ admin) ทดสอบกับ nft จริงใน netns · **ยังไม่ทำ**: หน้า Firewall ใน frontend (โมเดลเดิมเป็นข้อความแสดงผล ต้องสร้างฟอร์มใหม่ตาม schema จริง) + modal ยืนยัน 90 วินาที, backend NetworkManager/systemd-networkd + หน้า Interfaces แบบแก้ไขได้, DHCP & DNS (หน้า LAN), health check ระดับระบบ (gateway/DNS/panel)
 - NetworkBackend: NetworkManager + systemd-networkd ก่อน (ครอบคลุม Debian/Ubuntu/Fedora/Arch) · apply/rollback engine เต็มรูป · Interfaces, DHCP & DNS, Firewall (nftables)
 
 **M4 — ขยาย**
