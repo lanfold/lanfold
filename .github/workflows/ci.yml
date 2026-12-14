@@ -72,6 +72,56 @@ jobs:
             cargo run --quiet -- detect --json --fixture "$f" > /dev/null
           done
 
+      - name: web/ fake API serves current detect output
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for f in debian-13-nm-rpi4 ubuntu-24.04-netplan alpine-openrc; do
+            cargo run --quiet -- detect --json --fixture "fixtures/$f" > "web/dev/fixtures/$f.platform.json"
+          done
+          git diff --exit-code -- web/dev/fixtures
+
+  web:
+    name: web (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Design tokens are generated from design/system/tokens.json
+        shell: bash
+        run: pnpm tokens && git diff --exit-code -- src/styles/tokens.css
+      - run: pnpm i18n:check
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm audit --prod
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.os }}
+          path: web/playwright-report
+          retention-days: 7
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
