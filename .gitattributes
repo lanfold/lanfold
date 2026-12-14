@@ -1,0 +1,9 @@
+# Config files rendered onto Linux hosts must stay LF on every OS.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.lfp binary
+*.zst binary

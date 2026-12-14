@@ -1,0 +1,2 @@
+description = "Alpine Linux on a generic x86 mini PC: OpenRC, ifupdown-ng, no D-Bus"
+arch = "x86_64"

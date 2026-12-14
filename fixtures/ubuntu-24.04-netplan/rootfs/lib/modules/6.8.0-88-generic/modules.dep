@@ -1,0 +1,3 @@
+kernel/net/netfilter/nf_tables.ko.zst:
+kernel/drivers/net/wireguard/wireguard.ko.zst:
+kernel/net/sched/sch_cake.ko.zst:

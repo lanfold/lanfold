@@ -1,0 +1,12 @@
+[package]
+name = "lanfold-backend-pkg"
+description = "Lanfold package manager backend for apt, dnf, pacman and apk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

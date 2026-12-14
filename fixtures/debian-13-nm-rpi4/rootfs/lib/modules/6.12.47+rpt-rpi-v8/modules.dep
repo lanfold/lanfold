@@ -1,0 +1,3 @@
+kernel/net/netfilter/nf_tables.ko.xz:
+kernel/drivers/net/wireguard/wireguard.ko.xz: kernel/lib/crypto/libchacha20poly1305.ko.xz
+kernel/net/sched/sch_cake.ko.xz:

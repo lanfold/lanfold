@@ -1,0 +1,17 @@
+[package]
+name = "lanfold-cli"
+description = "Lanfold command-line interface (`lanfold`, alias `lf`)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+lanfold-platform.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

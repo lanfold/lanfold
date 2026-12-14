@@ -1,0 +1,23 @@
+[package]
+name = "lanfold-platform"
+description = "Lanfold platform detection, backend traits and capabilities."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true, features = ["default-rt", "proxy"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

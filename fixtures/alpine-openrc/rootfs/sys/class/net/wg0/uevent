@@ -1,0 +1,2 @@
+INTERFACE=wg0
+DEVTYPE=wireguard

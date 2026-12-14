@@ -1,0 +1,2 @@
+kernel/drivers/net/wireguard/wireguard.ko.gz:
+kernel/net/netfilter/nf_tables.ko.gz:

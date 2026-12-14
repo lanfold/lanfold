@@ -1,0 +1,12 @@
+[package]
+name = "lanfold-plugin-sdk"
+description = "SDK for writing Lanfold plugins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

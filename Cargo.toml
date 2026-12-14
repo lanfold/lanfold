@@ -1,0 +1,68 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+# Crates that build on Linux, macOS and Windows. A plain `cargo build` /
+# `cargo test` on any OS builds only these. The agent and backends are
+# Linux-only in practice; build them with `--workspace` (or on Linux CI).
+default-members = [
+    "crates/lanfold",
+    "crates/lanfold-cli",
+    "crates/lanfold-core",
+    "crates/lanfold-platform",
+    "crates/lanfold-plugin-host",
+    "crates/lanfold-plugin-sdk",
+    "crates/lanfold-proto",
+    "crates/lanfold-web",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/lanfold/lanfold"
+homepage = "https://github.com/lanfold/lanfold"
+
+[workspace.dependencies]
+# Internal crates
+lanfold-agent = { path = "crates/lanfold-agent", version = "0.0.1" }
+lanfold-backend-containers = { path = "crates/lanfold-backend-containers", version = "0.0.1" }
+lanfold-backend-dnsmasq = { path = "crates/lanfold-backend-dnsmasq", version = "0.0.1" }
+lanfold-backend-hostapd = { path = "crates/lanfold-backend-hostapd", version = "0.0.1" }
+lanfold-backend-ifupdown = { path = "crates/lanfold-backend-ifupdown", version = "0.0.1" }
+lanfold-backend-netplan = { path = "crates/lanfold-backend-netplan", version = "0.0.1" }
+lanfold-backend-networkd = { path = "crates/lanfold-backend-networkd", version = "0.0.1" }
+lanfold-backend-nft = { path = "crates/lanfold-backend-nft", version = "0.0.1" }
+lanfold-backend-nm = { path = "crates/lanfold-backend-nm", version = "0.0.1" }
+lanfold-backend-pkg = { path = "crates/lanfold-backend-pkg", version = "0.0.1" }
+lanfold-backend-systemd = { path = "crates/lanfold-backend-systemd", version = "0.0.1" }
+lanfold-cli = { path = "crates/lanfold-cli", version = "0.0.1" }
+lanfold-core = { path = "crates/lanfold-core", version = "0.0.1" }
+lanfold-platform = { path = "crates/lanfold-platform", version = "0.0.1" }
+lanfold-plugin-host = { path = "crates/lanfold-plugin-host", version = "0.0.1" }
+lanfold-plugin-sdk = { path = "crates/lanfold-plugin-sdk", version = "0.0.1" }
+lanfold-proto = { path = "crates/lanfold-proto", version = "0.0.1" }
+lanfold-web = { path = "crates/lanfold-web", version = "0.0.1" }
+
+# Third-party
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+zbus = { version = "6.6.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

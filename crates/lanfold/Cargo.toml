@@ -1,0 +1,22 @@
+[package]
+name = "lanfold"
+description = "LuCI-style web control panel for Linux routers, gateways and container hosts, on any distro."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords = ["router", "gateway", "networking", "homelab", "linux"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "lanfold"
+path = "src/main.rs"
+
+[dependencies]
+lanfold-cli.workspace = true
+
+[lints]
+workspace = true

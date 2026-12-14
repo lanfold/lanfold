@@ -1,0 +1,8 @@
+description = "Ubuntu 24.04 Server in a KVM VM: netplan rendering to systemd-networkd, systemd-resolved stub"
+arch = "x86_64"
+dbus_names = [
+    "org.freedesktop.DBus",
+    "org.freedesktop.network1",
+    "org.freedesktop.resolve1",
+    "org.freedesktop.systemd1",
+]

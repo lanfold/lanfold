@@ -1,0 +1,12 @@
+[package]
+name = "lanfold-web"
+description = "Lanfold web server (non-root): HTTP API, auth, sessions and the embedded frontend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

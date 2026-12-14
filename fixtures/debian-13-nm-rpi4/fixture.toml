@@ -1,0 +1,8 @@
+description = "Raspberry Pi 4 running Debian 13 (Raspberry Pi OS) with NetworkManager"
+arch = "aarch64"
+dbus_names = [
+    "org.freedesktop.DBus",
+    "org.freedesktop.NetworkManager",
+    "org.freedesktop.systemd1",
+    "org.freedesktop.login1",
+]

@@ -1,0 +1,56 @@
+[package]
+name = "lanfold-agent"
+description = "Lanfold privileged agent: runs the backends and serves the agent socket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Every backend can be switched off with a cargo feature. Backends only matter
+# on Linux, so they are Linux-only dependencies: on macOS/Windows this crate
+# builds as an empty shell.
+[features]
+default = [
+    "backend-nm",
+    "backend-networkd",
+    "backend-netplan",
+    "backend-ifupdown",
+    "backend-nft",
+    "backend-dnsmasq",
+    "backend-hostapd",
+    "backend-systemd",
+    "backend-pkg",
+    "backend-containers",
+]
+backend-nm = ["dep:lanfold-backend-nm"]
+backend-networkd = ["dep:lanfold-backend-networkd"]
+backend-netplan = ["dep:lanfold-backend-netplan"]
+backend-ifupdown = ["dep:lanfold-backend-ifupdown"]
+backend-nft = ["dep:lanfold-backend-nft"]
+backend-dnsmasq = ["dep:lanfold-backend-dnsmasq"]
+backend-hostapd = ["dep:lanfold-backend-hostapd"]
+backend-systemd = ["dep:lanfold-backend-systemd"]
+backend-pkg = ["dep:lanfold-backend-pkg"]
+backend-containers = ["dep:lanfold-backend-containers"]
+
+[dependencies]
+lanfold-core.workspace = true
+lanfold-platform.workspace = true
+lanfold-proto.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lanfold-backend-nm = { workspace = true, optional = true }
+lanfold-backend-networkd = { workspace = true, optional = true }
+lanfold-backend-netplan = { workspace = true, optional = true }
+lanfold-backend-ifupdown = { workspace = true, optional = true }
+lanfold-backend-nft = { workspace = true, optional = true }
+lanfold-backend-dnsmasq = { workspace = true, optional = true }
+lanfold-backend-hostapd = { workspace = true, optional = true }
+lanfold-backend-systemd = { workspace = true, optional = true }
+lanfold-backend-pkg = { workspace = true, optional = true }
+lanfold-backend-containers = { workspace = true, optional = true }
+
+[lints]
+workspace = true
