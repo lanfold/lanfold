@@ -1,3 +1,8 @@
-//! Lanfold core: model, desired state, diff/plan, validation and the apply/rollback engine.
-//!
-//! Placeholder crate: not implemented yet (see the roadmap in the repository README).
+//! Lanfold core: the desired-state store and the apply/rollback engine
+//! (brief §7). It knows nothing about nftables or NetworkManager: backends
+//! plug in through [`apply::Applier`].
+
+pub mod apply;
+pub mod audit;
+pub mod fake;
+pub mod store;
