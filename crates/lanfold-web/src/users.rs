@@ -92,7 +92,14 @@ impl UsersFile {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = path.with_extension("tmp");
+        // A name of its own per save: two writers (the server and `user add`) must not
+        // share one temporary file, or one rename finds it already gone.
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = path.with_extension(format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -100,8 +107,14 @@ impl UsersFile {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        opts.open(&tmp)?.write_all(text.as_bytes())?;
-        std::fs::rename(&tmp, path)
+        let written = opts
+            .open(&tmp)
+            .and_then(|mut f| f.write_all(text.as_bytes()));
+        written
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
     }
 
     pub fn get(&self, name: &str) -> Option<&UserRecord> {

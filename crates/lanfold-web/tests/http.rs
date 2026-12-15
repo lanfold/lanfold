@@ -1633,6 +1633,19 @@ async fn an_edit_made_outside_the_server_reaches_open_sessions() {
     let (op, _) = login_as(&h.app, "operator").await;
     assert_eq!(get_users(&h, &viewer).await.status(), StatusCode::FORBIDDEN);
 
+    // Recording a login happens in the background; let both finish so one cannot
+    // write the file back over the edit below.
+    for _ in 0..200 {
+        let f = UsersFile::load(&users_toml(&h)).expect("load");
+        if ["viewer", "operator"]
+            .iter()
+            .all(|n| f.get(n).is_some_and(|u| u.last_login_ms.is_some()))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
     // `lanfold-web user add` (or an editor) changes the file while the server runs.
     let mut f = UsersFile::load(&users_toml(&h)).expect("load");
     f.set_role("viewer", lanfold_proto::api::Role::Admin)
