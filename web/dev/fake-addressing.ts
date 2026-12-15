@@ -72,6 +72,15 @@ function check(i: NetworkInterfaceConfig): string | null {
     if (!on) return `interface ${i.name}: the gateway ${i.gateway} is not on any of the interface's subnets`;
   }
   if (i.mtu !== undefined && (i.mtu < 576 || i.mtu > 9216)) return `interface ${i.name}: the MTU must be 576 to 9216`;
+  const s = i.dhcp_server;
+  if (s) {
+    const first = nets.find((n) => n.prefix <= 32);
+    if (!first || i.addresses.some((a) => a.includes(":"))) return `interface ${i.name}: a DHCP server needs a static IPv4 address`;
+    if (first.prefix > 30) return `interface ${i.name}: the subnet /${first.prefix} is too small for a DHCP server`;
+    const last = 2 ** (32 - first.prefix) - 2;
+    if (s.pool_offset < 1 || s.pool_size < 1 || s.pool_offset + s.pool_size - 1 > last) return `interface ${i.name}: the DHCP pool must fit inside the subnet`;
+    if (s.lease_secs < 60 || s.lease_secs > 604800) return `interface ${i.name}: the lease time must be 60 seconds to 7 days`;
+  }
   return null;
 }
 
@@ -96,7 +105,7 @@ export function saveNetwork(body: unknown): { ok: true } | FakeError {
 }
 
 const summary = (i: NetworkInterfaceConfig) =>
-  [i.dhcp ? "DHCP" : "", i.addresses.join(", "), i.gateway ? `gateway ${i.gateway}` : "", i.dns.length ? `DNS ${i.dns.join(", ")}` : "", i.mtu ? `MTU ${i.mtu}` : ""]
+  [i.dhcp ? "DHCP" : "", i.addresses.join(", "), i.gateway ? `gateway ${i.gateway}` : "", i.dns.length ? `DNS ${i.dns.join(", ")}` : "", i.mtu ? `MTU ${i.mtu}` : "", i.dhcp_server ? `DHCP server ${i.dhcp_server.pool_size} addresses` : ""]
     .filter(Boolean)
     .join("; ");
 

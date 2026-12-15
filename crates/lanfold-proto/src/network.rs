@@ -39,6 +39,18 @@ pub struct InterfaceConfig {
     pub dns: Vec<IpAddr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mtu: Option<u32>,
+    /// Hand out IPv4 leases on this interface. The DNS servers it announces are `dns`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dhcp_server: Option<DhcpServer>,
+}
+
+/// systemd-networkd's built-in DHCP server: leases come from the interface's first
+/// IPv4 subnet, starting `pool_offset` addresses above the network address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DhcpServer {
+    pub pool_offset: u32,
+    pub pool_size: u32,
+    pub lease_secs: u32,
 }
 
 /// `address/prefix`, with the prefix inside the family's range.
@@ -156,6 +168,41 @@ impl InterfaceConfig {
                 return Err(format!("interface {n}: {d} is not a usable DNS server"));
             }
         }
+        if let Some(s) = &self.dhcp_server {
+            s.validate(n, &nets)?;
+        }
+        Ok(())
+    }
+}
+
+impl DhcpServer {
+    /// `nets` are the interface's static addresses; the pool comes from the first IPv4 one.
+    fn validate(&self, n: &str, nets: &[(IpAddr, u8)]) -> Result<(), String> {
+        let Some(&(_, prefix)) = nets.iter().find(|(ip, _)| ip.is_ipv4()) else {
+            return Err(format!(
+                "interface {n}: a DHCP server needs a static IPv4 address"
+            ));
+        };
+        if prefix > 30 {
+            return Err(format!(
+                "interface {n}: the subnet /{prefix} is too small for a DHCP server"
+            ));
+        }
+        // Host addresses are 1 .. 2^host-2 above the network address (the last is broadcast).
+        let last = (1u64 << (32 - u32::from(prefix))) - 2;
+        if self.pool_offset < 1
+            || self.pool_size < 1
+            || u64::from(self.pool_offset) + u64::from(self.pool_size) - 1 > last
+        {
+            return Err(format!(
+                "interface {n}: the DHCP pool must fit inside the subnet (offset 1 or more, up to {last} addresses in all)"
+            ));
+        }
+        if !(60..=604_800).contains(&self.lease_secs) {
+            return Err(format!(
+                "interface {n}: the lease time must be 60 seconds to 7 days"
+            ));
+        }
         Ok(())
     }
 }
@@ -204,6 +251,45 @@ mod tests {
             i.name = bad.into();
             assert!(i.validate().is_err(), "{bad:?} must be refused");
         }
+    }
+
+    #[test]
+    fn the_dhcp_pool_must_fit_the_subnet() {
+        let with = |offset: u32, size: u32, lease: u32| {
+            let mut i = lan();
+            i.dhcp_server = Some(DhcpServer {
+                pool_offset: offset,
+                pool_size: size,
+                lease_secs: lease,
+            });
+            i.validate()
+        };
+        assert_eq!(with(100, 100, 3600), Ok(()));
+        assert_eq!(with(1, 254, 60), Ok(())); // .1 to .254 of a /24: the edge that still fits
+        for (o, s, l) in [
+            (0, 10, 3600),
+            (100, 0, 3600),
+            (100, 156, 3600),
+            (255, 1, 3600),
+            (100, 10, 59),
+            (100, 10, 604_801),
+        ] {
+            assert!(with(o, s, l).is_err(), "{o} {s} {l}");
+        }
+        let mut small = lan();
+        small.addresses = vec!["192.168.1.1/31".into()];
+        small.gateway = None;
+        small.dhcp_server = Some(DhcpServer {
+            pool_offset: 1,
+            pool_size: 1,
+            lease_secs: 3600,
+        });
+        assert!(small.validate().unwrap_err().contains("too small"));
+        let mut v6 = lan();
+        v6.addresses = vec!["fd00::1/64".into()];
+        v6.gateway = None;
+        v6.dhcp_server = small.dhcp_server.clone();
+        assert!(v6.validate().unwrap_err().contains("static IPv4"));
     }
 
     #[test]

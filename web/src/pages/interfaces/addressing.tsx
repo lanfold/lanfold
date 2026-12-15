@@ -153,6 +153,10 @@ export function ConfigureDialog(props: {
   const [gateway, setGateway] = useState(saved?.gateway ?? "");
   const [dns, setDns] = useState((saved?.dns ?? []).join(", "));
   const [mtu, setMtu] = useState(saved?.mtu ? String(saved.mtu) : "");
+  const [serve, setServe] = useState(saved?.dhcp_server !== undefined);
+  const [offset, setOffset] = useState(String(saved?.dhcp_server?.pool_offset ?? 100));
+  const [size, setSize] = useState(String(saved?.dhcp_server?.pool_size ?? 100));
+  const [lease, setLease] = useState(String((saved?.dhcp_server?.lease_secs ?? 43200) / 60));
 
   const build = (): NetworkInterfaceConfig => ({
     name: iface.device,
@@ -161,12 +165,13 @@ export function ConfigureDialog(props: {
     ...(gateway.trim() ? { gateway: gateway.trim() } : {}),
     dns: words(dns),
     ...(mtu.trim() ? { mtu: Number(mtu) } : {}),
+    ...(serve ? { dhcp_server: { pool_offset: Number(offset), pool_size: Number(size), lease_secs: Math.round(Number(lease) * 60) } } : {}),
   });
   const done = (p: Promise<void>) => p.then(props.onClose, () => undefined);
 
   return (
     <Dialog open onOpenChange={(o) => !o && props.onClose()}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("interfaces.configure.title", { name: iface.device })}</DialogTitle>
           <DialogDescription>{t("interfaces.configure.desc")}</DialogDescription>
@@ -193,6 +198,22 @@ export function ConfigureDialog(props: {
           <FormRow label={t("interfaces.configure.mtu")} htmlFor="net-mtu">
             <Input id="net-mtu" inputMode="numeric" className="w-32 font-mono" value={mtu} onChange={(e) => setMtu(e.target.value)} />
           </FormRow>
+          <FormRow label={t("interfaces.configure.serve")} hint={t("interfaces.configure.serve_hint")}>
+            <FormSwitch checked={serve} onChange={setServe} label={t("interfaces.configure.serve")} />
+          </FormRow>
+          {serve ? (
+            <>
+              <FormRow label={t("interfaces.configure.pool_offset")} htmlFor="net-pool-offset" hint={t("interfaces.configure.pool_offset_hint")}>
+                <Input id="net-pool-offset" inputMode="numeric" className="w-32 font-mono" value={offset} onChange={(e) => setOffset(e.target.value)} />
+              </FormRow>
+              <FormRow label={t("interfaces.configure.pool_size")} htmlFor="net-pool-size">
+                <Input id="net-pool-size" inputMode="numeric" className="w-32 font-mono" value={size} onChange={(e) => setSize(e.target.value)} />
+              </FormRow>
+              <FormRow label={t("interfaces.configure.lease")} htmlFor="net-lease">
+                <Input id="net-lease" inputMode="numeric" className="w-32 font-mono" value={lease} onChange={(e) => setLease(e.target.value)} />
+              </FormRow>
+            </>
+          ) : null}
         </div>
         <DialogFooter>
           {saved ? (

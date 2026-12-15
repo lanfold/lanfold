@@ -113,6 +113,20 @@ test.describe("interfaces addressing @desktop", () => {
     await expect(page.getByText("no such link")).toBeVisible();
   });
 
+  test("a DHCP server is planned with its pool, and a pool outside the subnet is refused", async ({ page }) => {
+    await open(page);
+    await configure(page, "eth0").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("switch", { name: "DHCP server" }).click();
+    await dialog.getByLabel("Pool size").fill("300");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("pool must fit inside the subnet")).toBeVisible();
+    await dialog.getByLabel("Pool size").fill("50");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save & Apply" }).click();
+    await expect(page.getByRole("dialog").getByText("DHCP server 50 addresses")).toBeVisible();
+  });
+
   test("stop managing removes the interface from Lanfold's configuration", async ({ page }) => {
     await open(page);
     await configure(page, "eth0").click();

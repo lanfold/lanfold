@@ -42,6 +42,19 @@ pub fn render(i: &InterfaceConfig) -> String {
     if let Some(mtu) = i.mtu {
         out.push_str(&format!("\n[Link]\nMTUBytes={mtu}\n"));
     }
+    if let Some(s) = &i.dhcp_server {
+        out.push_str(&format!(
+            "\n[DHCPServer]\nPoolOffset={}\nPoolSize={}\nDefaultLeaseTimeSec={}\n",
+            s.pool_offset, s.pool_size, s.lease_secs
+        ));
+        // Without this, networkd announces no DNS server at all.
+        if !i.dns.is_empty() {
+            out.push_str("EmitDNS=yes\n");
+            for d in i.dns.iter().filter(|d| d.is_ipv4()) {
+                out.push_str(&format!("DNS={d}\n"));
+            }
+        }
+    }
     out
 }
 
@@ -66,6 +79,20 @@ mod tests {
              [Match]\nName=eth1\n\n[Network]\n\
              Address=192.168.1.1/24\nAddress=fd00::1/64\nGateway=192.168.1.254\nDNS=1.1.1.1\n\n\
              [Link]\nMTUBytes=1400\n"
+        );
+    }
+
+    #[test]
+    fn a_dhcp_server_renders_exactly() {
+        let i = iface(serde_json::json!({
+            "name": "eth1", "addresses": ["192.168.1.1/24"], "dns": ["1.1.1.1", "2606:4700:4700::1111"],
+            "dhcp_server": {"pool_offset": 100, "pool_size": 50, "lease_secs": 3600}
+        }));
+        assert_eq!(
+            render(&i),
+            "# Managed by Lanfold. Changes made here are overwritten.\n\
+             [Match]\nName=eth1\n\n[Network]\nAddress=192.168.1.1/24\nDNS=1.1.1.1\nDNS=2606:4700:4700::1111\n\n\
+             [DHCPServer]\nPoolOffset=100\nPoolSize=50\nDefaultLeaseTimeSec=3600\nEmitDNS=yes\nDNS=1.1.1.1\n"
         );
     }
 

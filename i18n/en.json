@@ -961,5 +961,11 @@
   "interfaces.toast.rolled_back_user": "The network was rolled back",
   "users.perm.network_write": "Change interface addressing",
   "interfaces.configure.carries_panel": "You are reaching this panel through this interface. A wrong change can cut the connection; if you cannot confirm in time, the change is rolled back by itself.",
-  "interfaces.configure.need_one": "Turn DHCP on or enter at least one address, for example 192.168.1.1/24."
+  "interfaces.configure.need_one": "Turn DHCP on or enter at least one address, for example 192.168.1.1/24.",
+  "interfaces.configure.serve": "DHCP server",
+  "interfaces.configure.serve_hint": "Hand out IPv4 addresses on this interface. The DNS servers above are announced to clients.",
+  "interfaces.configure.pool_offset": "First address",
+  "interfaces.configure.pool_offset_hint": "How many addresses above the network address the pool starts, e.g. 100 gives 192.168.1.100 on a /24.",
+  "interfaces.configure.pool_size": "Pool size",
+  "interfaces.configure.lease": "Lease time (minutes)"
 }

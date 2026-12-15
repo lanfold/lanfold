@@ -961,5 +961,11 @@
   "interfaces.toast.rolled_back_user": "ย้อนเครือข่ายกลับแล้ว",
   "users.perm.network_write": "เปลี่ยนที่อยู่ของ interface",
   "interfaces.configure.carries_panel": "คุณเข้าหน้านี้ผ่าน interface นี้ การเปลี่ยนผิดอาจตัดการเชื่อมต่อ ถ้ายืนยันไม่ทัน ระบบจะย้อนกลับเอง",
-  "interfaces.configure.need_one": "เปิด DHCP หรือกรอกที่อยู่อย่างน้อยหนึ่งค่า เช่น 192.168.1.1/24"
+  "interfaces.configure.need_one": "เปิด DHCP หรือกรอกที่อยู่อย่างน้อยหนึ่งค่า เช่น 192.168.1.1/24",
+  "interfaces.configure.serve": "DHCP server",
+  "interfaces.configure.serve_hint": "แจกที่อยู่ IPv4 ในอินเทอร์เฟซนี้ DNS ด้านบนจะถูกประกาศให้เครื่องลูกข่าย",
+  "interfaces.configure.pool_offset": "ที่อยู่แรก",
+  "interfaces.configure.pool_offset_hint": "ช่วงเริ่มต้นห่างจากที่อยู่เครือข่ายกี่ตัว เช่น 100 จะได้ 192.168.1.100 บน /24",
+  "interfaces.configure.pool_size": "จำนวนที่อยู่",
+  "interfaces.configure.lease": "อายุ lease (นาที)"
 }

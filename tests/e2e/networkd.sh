@@ -19,7 +19,8 @@ ip link add dummy0 type dummy; ip link add dummy1 type dummy
 udevadm trigger --action=add --subsystem-match=net; udevadm settle; systemctl restart systemd-networkd; sleep 2
 M="# Managed by Lanfold. Changes made here are overwritten."
 printf "%s\n" "$M" "[Match]" "Name=dummy0" "" "[Network]" "Address=192.168.1.1/24" "Address=fd00::1/64" \
-  "Gateway=192.168.1.254" "DNS=1.1.1.1" "" "[Link]" "MTUBytes=1400" >/etc/systemd/network/05-lanfold-dummy0.network
+  "Gateway=192.168.1.254" "DNS=1.1.1.1" "" "[Link]" "MTUBytes=1400" \
+  "" "[DHCPServer]" "PoolOffset=100" "PoolSize=50" "DefaultLeaseTimeSec=3600" "EmitDNS=yes" "DNS=1.1.1.1" >/etc/systemd/network/05-lanfold-dummy0.network
 printf "%s\n" "$M" "[Match]" "Name=dummy1" "" "[Network]" "DHCP=ipv4" >/etc/systemd/network/05-lanfold-dummy1.network
 networkctl reload; networkctl reconfigure dummy0; networkctl reconfigure dummy1; sleep 3
 ip -br addr show dummy0 | grep -q "192.168.1.1/24"
@@ -27,6 +28,8 @@ ip -br addr show dummy0 | grep -q "fd00::1/64"
 ip link show dummy0 | grep -q "mtu 1400"
 ip route show dev dummy0 | grep -q "default via 192.168.1.254"
 networkctl status dummy0 | grep -q "DNS: 1.1.1.1"
+# networkd logs a complaint when it does not understand a setting in a file
+! journalctl -u systemd-networkd --no-pager | grep -qi "05-lanfold-dummy0.network.*\(unknown\|invalid\|ignoring\)"
 networkctl status dummy1 | grep -q "05-lanfold-dummy1.network"
 rm /etc/systemd/network/05-lanfold-dummy0.network
 networkctl reload; networkctl reconfigure dummy0; sleep 3

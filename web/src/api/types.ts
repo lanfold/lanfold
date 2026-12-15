@@ -334,6 +334,7 @@ export interface NetworkInterfaceConfig {
   gateway?: string;
   dns: string[];
   mtu?: number;
+  dhcp_server?: { pool_offset: number; pool_size: number; lease_secs: number };
 }
 
 export interface NetworkConfig {
