@@ -213,6 +213,45 @@ jobs:
             CFG="$PWD/crates/lanfold-backend-nft/tests/packets.json" \
             unshare --net sh tests/e2e/firewall.sh
 
+  # The NetworkManager backend talks to NetworkManager over D-Bus. A real one runs
+  # with its own D-Bus and veth pair inside private user/mount/network namespaces
+  # (`unshare`), so the runner's network and profiles are never touched.
+  networkmanager:
+    name: networkmanager (real NetworkManager, own namespaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq network-manager dbus iproute2 util-linux
+      - name: Build
+        run: cargo test -p lanfold-backend-nm --test real_nm --no-run
+      - name: The backend against the real NetworkManager
+        run: |
+          bin=$(find target/debug/deps -maxdepth 1 -type f -name 'real_nm-*' -perm -u+x ! -name '*.d' | head -1)
+          sudo env BIN="$PWD/$bin" bash tests/e2e/networkmanager.sh
+
+  # The dnsmasq backend renders dnsmasq's config; a real dnsmasq must take it, serve a
+  # real DHCP client and answer real DNS queries, in private namespaces (`unshare`).
+  dnsmasq:
+    name: dnsmasq (real dnsmasq, own namespaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq dnsmasq-base dhcpcd-base dnsutils iproute2 util-linux
+      - name: Build
+        run: cargo test -p lanfold-backend-dnsmasq --test real_dnsmasq --no-run
+      - name: The backend against the real dnsmasq
+        run: |
+          bin=$(find target/debug/deps -maxdepth 1 -type f -name 'real_dnsmasq-*' -perm -u+x ! -name '*.d' | head -1)
+          sudo env BIN="$PWD/$bin" bash tests/e2e/dnsmasq.sh
+
   # The systemd-networkd backend renders `.network` files; a real networkd in a
   # privileged container (its own network namespace) must take them up.
   networkd:

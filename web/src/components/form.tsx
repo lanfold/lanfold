@@ -37,6 +37,7 @@ export function FormCheckbox(props: {
   onChange: (checked: boolean) => void;
   label: string;
   srOnlyLabel?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <label htmlFor={props.id} className="inline-flex cursor-pointer items-center gap-2 select-none">
@@ -45,6 +46,7 @@ export function FormCheckbox(props: {
         type="checkbox"
         className="sr-only"
         checked={props.checked}
+        disabled={props.disabled}
         onChange={(e) => props.onChange(e.target.checked)}
       />
       <span
@@ -65,6 +67,7 @@ export function FormSwitch(props: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -72,9 +75,10 @@ export function FormSwitch(props: {
       role="switch"
       aria-checked={props.checked}
       aria-label={props.label}
+      disabled={props.disabled}
       onClick={() => props.onChange(!props.checked)}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50",
         props.checked ? "bg-primary" : "bg-muted",
       )}
     >

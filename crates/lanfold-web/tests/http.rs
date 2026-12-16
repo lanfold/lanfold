@@ -84,7 +84,7 @@ impl AgentApi for FakeAgent {
                     Err(ApiError::new("invalid", "error.invalid_config")
                         .with_detail("zone wan has no interfaces"))
                 }
-                "firewall" | "network" => Ok(json!({ "echo": params })),
+                "firewall" | "network" | "dhcp" | "wifi" | "wan" => Ok(json!({ "echo": params })),
                 other => Ok(json!({ "method": other })),
             }
         })
@@ -871,6 +871,146 @@ async fn network_changes_are_admin_only_and_reach_the_network_method() {
     assert!(
         h.agent.firewall_calls().is_empty(),
         "the firewall was not touched"
+    );
+}
+
+#[tokio::test]
+async fn dhcp_changes_need_network_write_and_reach_the_dhcp_method() {
+    let h = harness("dhcp-roles");
+    for who in ["operator", "viewer"] {
+        let (cookie, csrf) = login_as(&h.app, who).await;
+        for uri in ["/api/v1/dhcp/config", "/api/v1/dhcp/leases"] {
+            let res = send(&h.app, Method::GET, uri, Some(&cookie), None, None).await;
+            assert_eq!(res.status(), StatusCode::OK, "{who} reads {uri}");
+        }
+        for (m, uri) in [
+            (Method::PUT, "/api/v1/dhcp/config"),
+            (Method::POST, "/api/v1/dhcp/apply"),
+            (Method::POST, "/api/v1/dhcp/discard"),
+        ] {
+            let res = send(
+                &h.app,
+                m.clone(),
+                uri,
+                Some(&cookie),
+                Some(&csrf),
+                Some(json!({ "id": "x" })),
+            )
+            .await;
+            assert_eq!(res.status(), StatusCode::FORBIDDEN, "{who} {m} {uri}");
+        }
+    }
+    assert_eq!(
+        h.agent.calls_of("dhcp").len(),
+        2,
+        "only the two config reads reached the agent"
+    );
+
+    let (cookie, csrf) = login_as(&h.app, "armzi").await;
+    let body = json!({ "scopes": [] });
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/dhcp/config",
+        Some(&cookie),
+        Some(&csrf),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let sent = h.agent.calls_of("dhcp").pop().expect("a call");
+    assert_eq!(
+        (sent["op"].as_str(), sent["actor"].as_str()),
+        (Some("save"), Some("armzi"))
+    );
+    assert_eq!(sent["config"], body);
+    assert!(h.agent.calls_of("network").is_empty() && h.agent.firewall_calls().is_empty());
+}
+
+#[tokio::test]
+async fn wifi_changes_need_network_write_and_reach_the_wifi_method() {
+    let h = harness("wifi-roles");
+    for who in ["operator", "viewer"] {
+        let (cookie, csrf) = login_as(&h.app, who).await;
+        for uri in ["/api/v1/wifi/config", "/api/v1/wifi/radios"] {
+            let res = send(&h.app, Method::GET, uri, Some(&cookie), None, None).await;
+            assert_eq!(res.status(), StatusCode::OK, "{who} reads {uri}");
+        }
+        let res = send(
+            &h.app,
+            Method::PUT,
+            "/api/v1/wifi/config",
+            Some(&cookie),
+            Some(&csrf),
+            Some(json!({ "aps": [] })),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{who} saves");
+    }
+    let (cookie, csrf) = login_as(&h.app, "armzi").await;
+    let body = json!({ "aps": [] });
+    let res = send(
+        &h.app,
+        Method::PUT,
+        "/api/v1/wifi/config",
+        Some(&cookie),
+        Some(&csrf),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let sent = h.agent.calls_of("wifi").pop().expect("a call");
+    assert_eq!(sent["op"], "save");
+    assert_eq!(sent["config"], body);
+}
+
+#[tokio::test]
+async fn plugin_reads_are_open_and_other_calls_need_network_write() {
+    let h = harness("plugin-roles");
+    let (cookie, csrf) = login_as(&h.app, "viewer").await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/plugins",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let call = |m: &str| json!({ "method": m, "params": {} });
+    for (m, want) in [
+        ("status", StatusCode::OK),
+        ("config.get", StatusCode::OK),
+        ("config.set", StatusCode::FORBIDDEN),
+        ("login.now", StatusCode::FORBIDDEN),
+    ] {
+        let res = send(
+            &h.app,
+            Method::POST,
+            "/api/v1/plugins/captive-portal/call",
+            Some(&cookie),
+            Some(&csrf),
+            Some(call(m)),
+        )
+        .await;
+        assert_eq!(res.status(), want, "viewer calls {m}");
+    }
+    let (cookie, csrf) = login_as(&h.app, "armzi").await;
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/plugins/captive-portal/call",
+        Some(&cookie),
+        Some(&csrf),
+        Some(call("config.set")),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let sent = h.agent.calls_of("plugin_call").pop().expect("a call");
+    assert_eq!(
+        (sent["id"].as_str(), sent["method"].as_str()),
+        (Some("captive-portal"), Some("config.set"))
     );
 }
 

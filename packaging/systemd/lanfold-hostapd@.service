@@ -1,0 +1,21 @@
+[Unit]
+Description=Lanfold Wi-Fi access point (hostapd) on %i
+Documentation=https://github.com/lanfold/lanfold/blob/main/docs/running.md
+After=network.target sys-subsystem-net-devices-%i.device
+# One instance per Wi-Fi interface, and only while Lanfold has a configuration for it: the
+# agent (started with `--wifi-backend hostapd`) writes this file and removes it when the
+# access point is no longer wanted.
+ConditionPathExists=/etc/lanfold/hostapd/%i.conf
+
+[Service]
+Type=simple
+# `env` finds hostapd wherever the distro puts it.
+ExecStart=/usr/bin/env hostapd /etc/lanfold/hostapd/%i.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -8,7 +8,10 @@ Type=simple
 # Binds /run/lanfold/agent.sock for the group `lanfold`, keeps its state in
 # /etc/lanfold/state and its audit log in /var/lib/lanfold/audit.log, and puts the
 # confirmed firewall back on every start.
-ExecStart=/usr/local/bin/lanfold-agent --socket-group lanfold
+# Backends are off until asked for: put the flags in /etc/lanfold/agent.env, for example
+#   LANFOLD_AGENT_ARGS="--network-backend networkmanager --dhcp-backend dnsmasq"
+EnvironmentFile=-/etc/lanfold/agent.env
+ExecStart=/usr/local/bin/lanfold-agent --socket-group lanfold $LANFOLD_AGENT_ARGS
 Restart=on-failure
 RestartSec=2
 RuntimeDirectory=lanfold

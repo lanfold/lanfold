@@ -10,16 +10,18 @@ import type {
   DevicesState,
   DiagnosticsState,
   FirewallView,
-  NetworkView,
+  ChangesView,
+  DhcpConfig,
+  DhcpLease,
+  NetworkConfig,
   PlanEntry,
   FleetState,
   GuestState,
   HostSummary,
   InterfaceView,
   Ipv6State,
-  LanState,
   LanguageSettingsState,
-  PluginsState,
+  PluginsView,
   RoutesState,
   SoftwareState,
   SqmState,
@@ -27,8 +29,9 @@ import type {
   SystemSettingsState,
   TerminalState,
   UsersView,
-  WanState,
-  WifiState,
+  WanConfig,
+  Radio,
+  WifiConfig,
   LogRange,
   LogResult,
   LogSource,
@@ -119,11 +122,6 @@ export const metricsHistoryQuery = (range: "1h" | "24h" | "7d") =>
     staleTime: 60_000,
   });
 
-export const lanQuery = queryOptions({
-  queryKey: ["lan"],
-  queryFn: ({ signal }) => getJson<LanState>("/lan", signal),
-});
-
 /** Polls faster while an apply waits for confirmation, so the countdown and an automatic rollback show up. */
 export const firewallConfigQuery = queryOptions({
   queryKey: ["firewall"],
@@ -131,17 +129,48 @@ export const firewallConfigQuery = queryOptions({
   refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
 });
 
-/** Same shape and polling as the firewall's: the apply engine is shared. A 503 means this machine has no network backend. */
-export const networkConfigQuery = queryOptions({
-  queryKey: ["network"],
-  queryFn: ({ signal }) => getJson<NetworkView>("/network/config", signal),
-  refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
-  retry: false,
+/**
+ * The apply engine's categories share one shape and polling (as the firewall's does): faster while an
+ * apply waits for confirmation. A 503 means this machine's agent has no backend for the category.
+ */
+export type ChangesCategory = "network" | "dhcp" | "wifi" | "wan";
+
+export const changesQuery = <C,>(category: ChangesCategory) =>
+  queryOptions({
+    queryKey: [category],
+    queryFn: ({ signal }) => getJson<ChangesView<C>>(`/${category}/config`, signal),
+    refetchInterval: (q) => (q.state.data?.waiting ? 1_000 : 15_000),
+    retry: false,
+  });
+
+export const changesPlanQuery = (category: ChangesCategory) =>
+  queryOptions({
+    queryKey: [`${category}-plan`],
+    queryFn: ({ signal }) => getJson<PlanEntry[]>(`/${category}/plan`, signal),
+  });
+
+export const networkConfigQuery = changesQuery<NetworkConfig>("network");
+export const dhcpConfigQuery = changesQuery<DhcpConfig>("dhcp");
+export const wanConfigQuery = changesQuery<WanConfig>("wan");
+
+/** The uplinks the monitor currently sees as working. */
+export const wanStatusQuery = queryOptions({
+  queryKey: ["wan-status"],
+  queryFn: ({ signal }) => getJson<string[]>("/wan/status", signal),
+  refetchInterval: 5000,
 });
 
-export const networkPlanQuery = queryOptions({
-  queryKey: ["network-plan"],
-  queryFn: ({ signal }) => getJson<PlanEntry[]>("/network/plan", signal),
+export const wifiConfigQuery = changesQuery<WifiConfig>("wifi");
+
+export const wifiRadiosQuery = queryOptions({
+  queryKey: ["wifi-radios"],
+  queryFn: ({ signal }) => getJson<Radio[]>("/wifi/radios", signal),
+});
+
+export const dhcpLeasesQuery = queryOptions({
+  queryKey: ["dhcp-leases"],
+  queryFn: ({ signal }) => getJson<DhcpLease[]>("/dhcp/leases", signal),
+  refetchInterval: 10_000,
 });
 
 export const firewallPlanQuery = queryOptions({
@@ -165,16 +194,6 @@ export const routesQuery = queryOptions({
 export const devicesQuery = queryOptions({
   queryKey: ["devices"],
   queryFn: ({ signal }) => getJson<DevicesState>("/devices", signal),
-});
-
-export const wanQuery = queryOptions({
-  queryKey: ["wan"],
-  queryFn: ({ signal }) => getJson<WanState>("/wan", signal),
-});
-
-export const wifiQuery = queryOptions({
-  queryKey: ["wifi"],
-  queryFn: ({ signal }) => getJson<WifiState>("/wifi", signal),
 });
 
 export const guestQuery = queryOptions({
@@ -249,7 +268,7 @@ export const usersQuery = queryOptions({
 
 export const pluginsQuery = queryOptions({
   queryKey: ["plugins"],
-  queryFn: ({ signal }) => getJson<PluginsState>("/plugins", signal),
+  queryFn: ({ signal }) => getJson<PluginsView>("/plugins", signal),
 });
 
 export const auditQuery = queryOptions({

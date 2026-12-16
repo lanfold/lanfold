@@ -20,6 +20,7 @@ default = [
     "backend-nft",
     "backend-dnsmasq",
     "backend-hostapd",
+    "backend-wan",
     "backend-systemd",
     "backend-pkg",
 ]
@@ -30,6 +31,7 @@ backend-ifupdown = ["dep:lanfold-backend-ifupdown"]
 backend-nft = ["dep:lanfold-backend-nft"]
 backend-dnsmasq = ["dep:lanfold-backend-dnsmasq"]
 backend-hostapd = ["dep:lanfold-backend-hostapd"]
+backend-wan = ["dep:lanfold-backend-wan"]
 backend-systemd = ["dep:lanfold-backend-systemd"]
 backend-pkg = ["dep:lanfold-backend-pkg"]
 
@@ -49,6 +51,8 @@ lanfold-backend-ifupdown = { workspace = true, optional = true }
 lanfold-backend-nft = { workspace = true, optional = true }
 lanfold-backend-dnsmasq = { workspace = true, optional = true }
 lanfold-backend-hostapd = { workspace = true, optional = true }
+lanfold-plugin-host.workspace = true
+lanfold-backend-wan = { workspace = true, optional = true }
 lanfold-backend-systemd = { workspace = true, optional = true }
 lanfold-backend-pkg = { workspace = true, optional = true }
 

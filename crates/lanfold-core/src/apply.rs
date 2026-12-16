@@ -54,6 +54,25 @@ pub trait Applier: Send + Sync {
     /// Whether the system still works after the change (gateway reachable, DNS
     /// answering, the panel itself reachable...).
     fn health(&self) -> BoxFuture<'_, Result<(), String>>;
+
+    /// The system component behind this category (`systemd-networkd`, `NetworkManager`),
+    /// shown to the user. Empty when there is nothing worth naming.
+    fn backend(&self) -> &'static str {
+        ""
+    }
+
+    /// Takes the secrets (passphrases, keys) out of a desired state before it is shown to anyone.
+    fn redact(&self, _desired: &mut Value) {}
+
+    /// A saved state that leaves a secret out keeps the one in `previous`, so the user can
+    /// edit everything else without being shown, or re-entering, the secret.
+    fn keep_secrets(&self, _desired: &mut Value, _previous: &Value) {}
+
+    /// Optional parts of the category's desired state this backend can apply
+    /// (`dhcp_server`...). The UI offers only these; `validate` refuses the others.
+    fn features(&self) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -219,6 +238,13 @@ impl Engine {
         self.appliers.iter().any(|a| a.category() == category)
     }
 
+    /// The backend's name and optional features for a category, if it has an applier.
+    pub fn backend_of(&self, category: &str) -> Option<(&'static str, &'static [&'static str])> {
+        self.applier(category)
+            .ok()
+            .map(|a| (a.backend(), a.features()))
+    }
+
     fn applier(&self, category: &str) -> Result<&Arc<dyn Applier>, ApplyError> {
         self.appliers
             .iter()
@@ -236,12 +262,27 @@ impl Engine {
         desired: &Value,
     ) -> Result<(), ApplyError> {
         let a = self.applier(category)?;
-        a.validate(desired).map_err(|message| ApplyError::Invalid {
-            category: category.to_owned(),
-            message,
-        })?;
+        let mut desired = desired.clone();
+        let previous = match self
+            .store
+            .pending()
+            .map_err(|e| ApplyError::store(&e))?
+            .remove(category)
+        {
+            Some(p) => Some(p),
+            None => self
+                .store
+                .current(category)
+                .map_err(|e| ApplyError::store(&e))?,
+        };
+        a.keep_secrets(&mut desired, &previous.unwrap_or(Value::Null));
+        a.validate(&desired)
+            .map_err(|message| ApplyError::Invalid {
+                category: category.to_owned(),
+                message,
+            })?;
         self.store
-            .set_pending(category, desired)
+            .set_pending(category, &desired)
             .map_err(|e| ApplyError::store(&e))?;
         self.record(actor, &format!("save {category}"), true, "");
         Ok(())
@@ -254,6 +295,13 @@ impl Engine {
             .map_err(|e| ApplyError::store(&e))?;
         self.record(actor, &format!("discard {category}"), true, "");
         Ok(())
+    }
+
+    /// `desired` of `category` without its secrets, for showing.
+    pub fn redact(&self, category: &str, desired: &mut Value) {
+        if let Ok(a) = self.applier(category) {
+            a.redact(desired);
+        }
     }
 
     pub fn pending(&self) -> Result<BTreeMap<String, Value>, ApplyError> {

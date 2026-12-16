@@ -54,17 +54,23 @@ impl Agent {
         let fail = |e: ApplyError| api_error(&e);
         match op {
             FirewallOp::Get => {
-                let current = engine.current(category).map_err(fail)?;
-                let pending = engine.pending().map_err(fail)?.remove(category);
+                let mut current = engine.current(category).map_err(fail)?;
+                let mut pending = engine.pending().map_err(fail)?.remove(category);
+                for v in current.iter_mut().chain(pending.iter_mut()) {
+                    engine.redact(category, v);
+                }
                 let waiting = engine.status(Instant::now()).map(|s| ApplyStatus {
                     id: s.id,
                     remaining_s: s.remaining_s,
                     categories: s.categories,
                 });
+                let (backend, features) = engine.backend_of(category).unwrap_or_default();
                 json(&FirewallView {
                     current,
                     pending,
                     waiting,
+                    backend: Some(backend).filter(|b| !b.is_empty()).map(str::to_owned),
+                    features: features.iter().map(|f| (*f).to_owned()).collect(),
                 })
             }
             FirewallOp::Save { actor, config } => {

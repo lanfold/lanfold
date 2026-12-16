@@ -28,6 +28,7 @@ homepage = "https://github.com/lanfold/lanfold"
 lanfold-agent = { path = "crates/lanfold-agent", version = "0.0.1" }
 lanfold-backend-dnsmasq = { path = "crates/lanfold-backend-dnsmasq", version = "0.0.1" }
 lanfold-backend-hostapd = { path = "crates/lanfold-backend-hostapd", version = "0.0.1" }
+lanfold-backend-wan = { path = "crates/lanfold-backend-wan", version = "0.0.1" }
 lanfold-backend-ifupdown = { path = "crates/lanfold-backend-ifupdown", version = "0.0.1" }
 lanfold-backend-netplan = { path = "crates/lanfold-backend-netplan", version = "0.0.1" }
 lanfold-backend-networkd = { path = "crates/lanfold-backend-networkd", version = "0.0.1" }

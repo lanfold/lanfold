@@ -1,0 +1,22 @@
+[Unit]
+Description=Lanfold DHCP and DNS (dnsmasq)
+Documentation=https://github.com/lanfold/lanfold/blob/main/docs/running.md
+After=network.target
+# Lanfold's own dnsmasq, apart from any dnsmasq.service the distro ships. It runs only
+# while Lanfold has a configuration for it: the agent (started with
+# `--dhcp-backend dnsmasq`) writes this file, and removes it when nothing is to be served.
+ConditionPathExists=/etc/lanfold/dnsmasq/lanfold.conf
+
+[Service]
+Type=simple
+# `env` finds dnsmasq in /usr/sbin or /usr/bin, whichever the distro uses. dnsmasq drops
+# to its own user after binding; the config keeps it in the foreground.
+ExecStart=/usr/bin/env dnsmasq --conf-file=/etc/lanfold/dnsmasq/lanfold.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

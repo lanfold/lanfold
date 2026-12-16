@@ -73,6 +73,21 @@ pub struct Agent {
     pub(crate) engine: Option<Arc<lanfold_core::apply::Engine>>,
     /// Where audit notes from the web server go.
     pub(crate) audit: Option<Arc<dyn lanfold_core::audit::Audit>>,
+    /// dnsmasq's lease file, for the active-leases list.
+    pub(crate) leases: Option<std::path::PathBuf>,
+    /// The uplinks the Multi-WAN monitor currently sees as working.
+    pub(crate) wan_up: Option<WanUp>,
+    /// Installed plugins, when the agent was started with `--plugins-dir`.
+    pub(crate) plugins: Option<Arc<crate::plugins::Plugins>>,
+}
+
+#[derive(Clone)]
+pub struct WanUp(pub Arc<dyn Fn() -> std::collections::BTreeSet<String> + Send + Sync>);
+
+impl std::fmt::Debug for WanUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WanUp")
+    }
 }
 
 fn read(path: &str) -> Option<String> {
@@ -157,6 +172,44 @@ impl Agent {
     pub fn with_audit(mut self, audit: Arc<dyn lanfold_core::audit::Audit>) -> Self {
         self.audit = Some(audit);
         self
+    }
+
+    /// The plugins the agent started.
+    #[must_use]
+    pub fn with_plugins(mut self, p: Arc<crate::plugins::Plugins>) -> Self {
+        self.plugins = Some(p);
+        self
+    }
+
+    /// Where the Multi-WAN status comes from.
+    #[must_use]
+    pub fn with_wan_up(mut self, f: WanUp) -> Self {
+        self.wan_up = Some(f);
+        self
+    }
+
+    /// Which uplinks work; empty without a Multi-WAN backend.
+    fn wan_status(&self) -> Vec<String> {
+        self.wan_up
+            .as_ref()
+            .map(|f| (f.0)().into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Where the DHCP server keeps its leases.
+    #[must_use]
+    pub fn with_leases(mut self, path: std::path::PathBuf) -> Self {
+        self.leases = Some(path);
+        self
+    }
+
+    /// Active leases; none when there is no DHCP backend or no lease file yet.
+    fn leases(&self) -> Vec<lanfold_proto::dhcp::Lease> {
+        self.leases
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| lanfold_proto::dhcp::parse_leases(&t))
+            .unwrap_or_default()
     }
 
     pub fn engine(&self) -> Option<&Arc<lanfold_core::apply::Engine>> {
@@ -264,6 +317,29 @@ impl Agent {
         s.ring.push_back(point);
     }
 
+    /// The Wi-Fi interfaces and what they can do, from `iw`. Empty without `iw` or Wi-Fi.
+    async fn wifi_radios(&self) -> Vec<lanfold_proto::wifi::Radio> {
+        let Some(dev) = run("iw", &["dev"]).await else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for d in parse::parse_iw_dev(&dev) {
+            let info = run("iw", &["phy", &d.phy, "info"])
+                .await
+                .unwrap_or_default();
+            let (supports_ap, bands) = parse::parse_iw_phy(&info);
+            out.push(lanfold_proto::wifi::Radio {
+                interface: d.interface,
+                phy: d.phy,
+                mac: d.mac,
+                mode: d.mode,
+                supports_ap,
+                bands,
+            });
+        }
+        out
+    }
+
     async fn ip_ifaces(&self) -> Vec<IpIface> {
         if let Some((at, v)) = &lock(&self.sampler).ip
             && at.elapsed() < IP_TTL
@@ -308,6 +384,43 @@ impl Agent {
                 Ok(op) => self.changes("network", op).await,
                 Err(e) => Err(bad_params(&e)),
             },
+            method::DHCP => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
+                Ok(op) => self.changes("dhcp", op).await,
+                Err(e) => Err(bad_params(&e)),
+            },
+            method::DHCP_LEASES => json(&self.leases()),
+            method::WIFI => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
+                Ok(op) => self.changes("wifi", op).await,
+                Err(e) => Err(bad_params(&e)),
+            },
+            method::WAN => match serde_json::from_value::<FirewallOp>(req.params.clone()) {
+                Ok(op) => self.changes("wan", op).await,
+                Err(e) => Err(bad_params(&e)),
+            },
+            method::PLUGINS => match &self.plugins {
+                Some(p) => Ok(p.list().await),
+                None => Ok(serde_json::json!({"plugins": [], "problems": [], "dir": null})),
+            },
+            method::PLUGIN_CALL => {
+                #[derive(serde::Deserialize)]
+                struct Call {
+                    id: String,
+                    method: String,
+                    #[serde(default)]
+                    params: serde_json::Value,
+                }
+                match (
+                    serde_json::from_value::<Call>(req.params.clone()),
+                    &self.plugins,
+                ) {
+                    (Ok(c), Some(p)) => p.call(&c.id, &c.method, c.params).await,
+                    (Ok(_), None) => Err(ApiError::new("unavailable", "error.agent_unavailable")
+                        .with_detail("the agent was started without --plugins-dir")),
+                    (Err(e), _) => Err(bad_params(&e)),
+                }
+            }
+            method::WAN_STATUS => json(&self.wan_status()),
+            method::WIFI_RADIOS => json(&self.wifi_radios().await),
             method::METRICS => match serde_json::from_value::<MetricsQuery>(req.params.clone()) {
                 Ok(q) => json(&self.metrics(q)),
                 Err(e) => Err(bad_params(&e)),

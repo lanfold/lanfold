@@ -11,6 +11,11 @@ const sample = (): NetworkConfig => ({
   interfaces: [{ name: "eth0", dhcp: false, addresses: ["192.168.1.1/24"], dns: ["1.1.1.1"] }],
 });
 
+/** Which backend the fake plays: networkd runs a DHCP server on an interface, NetworkManager cannot. */
+type FakeBackend = "systemd-networkd" | "NetworkManager";
+const FEATURES: Record<FakeBackend, string[]> = { "systemd-networkd": ["dhcp_server"], NetworkManager: [] };
+let backend: FakeBackend = "systemd-networkd";
+
 let current: NetworkConfig | null = sample();
 let pending: NetworkConfig | null = null;
 let waiting: { id: string; deadline: number; applied: NetworkConfig } | null = null;
@@ -25,14 +30,16 @@ function expire(): void {
   if (waiting && Date.now() >= waiting.deadline) waiting = null;
 }
 
-export function configureFakeAddressing(opts: { windowS?: number; reset?: boolean }): void {
+export function configureFakeAddressing(opts: { windowS?: number; reset?: boolean; backend?: FakeBackend }): void {
   if (opts.reset) {
+    backend = "systemd-networkd";
     current = sample();
     pending = null;
     waiting = null;
     windowS = Number(process.env.LANFOLD_FAKE_WINDOW_S ?? 90);
   }
   if (opts.windowS !== undefined && opts.windowS > 0) windowS = opts.windowS;
+  if (opts.backend) backend = opts.backend;
 }
 
 export function getNetworkView(): NetworkView {
@@ -43,6 +50,8 @@ export function getNetworkView(): NetworkView {
     waiting: waiting
       ? { id: waiting.id, remaining_s: Math.max(0, Math.ceil((waiting.deadline - Date.now()) / 1000)), categories: ["network"] }
       : null,
+    backend,
+    features: FEATURES[backend],
   };
 }
 
@@ -73,6 +82,9 @@ function check(i: NetworkInterfaceConfig): string | null {
   }
   if (i.mtu !== undefined && (i.mtu < 576 || i.mtu > 9216)) return `interface ${i.name}: the MTU must be 576 to 9216`;
   const s = i.dhcp_server;
+  if (s && !FEATURES[backend].includes("dhcp_server")) {
+    return `interface ${i.name}: the NetworkManager backend cannot run a DHCP server on an interface`;
+  }
   if (s) {
     const first = nets.find((n) => n.prefix <= 32);
     if (!first || i.addresses.some((a) => a.includes(":"))) return `interface ${i.name}: a DHCP server needs a static IPv4 address`;

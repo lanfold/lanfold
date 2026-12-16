@@ -11,6 +11,8 @@ async function open(page: Page, windowS?: number) {
   await signIn(page);
   const res = await page.request.post("/api/v1/network/dev", { data: { reset: true, ...(windowS ? { windowS } : {}) } });
   expect(res.ok()).toBe(true);
+  // Without a DHCP & DNS backend the dialog offers the network backend's own DHCP server.
+  await page.route("**/api/v1/dhcp/config", (r) => r.fulfill({ status: 503, json: { code: "agent_unavailable", message_key: "error.agent_unavailable" } }));
   await page.goto("/interfaces");
   await expect(page.getByRole("heading", { level: 2, name: "lan" })).toBeVisible({ timeout: 10_000 });
 }
@@ -125,6 +127,23 @@ test.describe("interfaces addressing @desktop", () => {
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("button", { name: "Save & Apply" }).click();
     await expect(page.getByRole("dialog").getByText("DHCP server 50 addresses")).toBeVisible();
+  });
+
+  test("with NetworkManager the DHCP server is not offered, and says why", async ({ page }) => {
+    await open(page);
+    const res = await page.request.post("/api/v1/network/dev", { data: { backend: "NetworkManager" } });
+    expect(res.ok()).toBe(true);
+    await page.reload();
+    await configure(page, "eth0").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("switch", { name: "DHCP server" })).toBeDisabled();
+    await expect(dialog.getByText("NetworkManager cannot run a DHCP server on an interface")).toBeVisible();
+    await expect(dialog.getByLabel("Pool size")).toHaveCount(0);
+    // Addressing itself still saves and plans as usual.
+    await dialog.getByLabel("Static addresses").fill("192.168.1.2/24");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save & Apply" }).click();
+    await expect(page.getByRole("dialog").getByText("eth0: change to 192.168.1.2/24")).toBeVisible();
   });
 
   test("stop managing removes the interface from Lanfold's configuration", async ({ page }) => {

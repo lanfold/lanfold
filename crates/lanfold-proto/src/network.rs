@@ -207,10 +207,85 @@ impl DhcpServer {
     }
 }
 
+/// One line about how an interface gets its addresses, for plans and audit logs.
+pub fn summary(i: &InterfaceConfig) -> String {
+    let mut parts = Vec::new();
+    if i.dhcp {
+        parts.push("DHCP".to_owned());
+    }
+    if !i.addresses.is_empty() {
+        parts.push(i.addresses.join(", "));
+    }
+    if let Some(gw) = i.gateway {
+        parts.push(format!("gateway {gw}"));
+    }
+    if !i.dns.is_empty() {
+        let dns: Vec<String> = i.dns.iter().map(ToString::to_string).collect();
+        parts.push(format!("DNS {}", dns.join(", ")));
+    }
+    if let Some(mtu) = i.mtu {
+        parts.push(format!("MTU {mtu}"));
+    }
+    if let Some(s) = &i.dhcp_server {
+        parts.push(format!(
+            "DHCP server ({} addresses from +{})",
+            s.pool_size, s.pool_offset
+        ));
+    }
+    parts.join("; ")
+}
+
+/// What changes when `want` replaces `have`, one human-readable line per interface.
+/// The same wording for every network backend.
+pub fn describe(have: &NetworkConfig, want: &NetworkConfig) -> Vec<String> {
+    let mut lines = Vec::new();
+    for i in &want.interfaces {
+        match have.interfaces.iter().find(|h| h.name == i.name) {
+            None => lines.push(format!("{}: set to {}", i.name, summary(i))),
+            Some(h) if h != i => lines.push(format!("{}: change to {}", i.name, summary(i))),
+            Some(_) => {}
+        }
+    }
+    for h in &have.interfaces {
+        if !want.interfaces.iter().any(|i| i.name == h.name) {
+            lines.push(format!(
+                "{}: no longer managed by Lanfold (the system's own configuration applies)",
+                h.name
+            ));
+        }
+    }
+    lines
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describe_names_each_changed_interface_once() {
+        let cfg = |v: serde_json::Value| -> NetworkConfig {
+            serde_json::from_value(serde_json::json!({ "interfaces": v })).unwrap()
+        };
+        let old = cfg(serde_json::json!([
+            {"name": "eth1", "addresses": ["10.0.0.1/24"]},
+            {"name": "gone", "dhcp": true}
+        ]));
+        let new = cfg(serde_json::json!([
+            {"name": "eth1", "addresses": ["10.0.0.2/24"],
+             "dhcp_server": {"pool_offset": 100, "pool_size": 50, "lease_secs": 3600}},
+            {"name": "wan0", "dhcp": true, "dns": ["1.1.1.1"], "mtu": 1492}
+        ]));
+        assert_eq!(
+            describe(&old, &new),
+            [
+                "eth1: change to 10.0.0.2/24; DHCP server (50 addresses from +100)",
+                "wan0: set to DHCP; DNS 1.1.1.1; MTU 1492",
+                "gone: no longer managed by Lanfold (the system's own configuration applies)"
+            ]
+        );
+        assert!(describe(&new, &new).is_empty());
+    }
 
     fn iface(json: serde_json::Value) -> InterfaceConfig {
         serde_json::from_value(json).unwrap()

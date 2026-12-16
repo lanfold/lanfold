@@ -180,68 +180,6 @@ export interface MetricPoint {
   wifi: { signal: number; noise: number; bitrate: number };
 }
 
-export interface StaticLease {
-  id: string;
-  hostname: string;
-  mac: string;
-  ip: string;
-  lease_time: string;
-  tag: string | null;
-  status: "online" | "offline" | "pending";
-}
-
-export interface HostnameRecord {
-  id: string;
-  hostname: string;
-  ip: string;
-}
-
-export interface ActiveLease {
-  hostname: string | null;
-  ip: string;
-  mac: string;
-  expires_s: number | null;
-  is_static: boolean;
-}
-
-export interface LanState {
-  backend: string;
-  subnet: string;
-  wan_iface: string;
-  lan_iface: string;
-  unapplied: number;
-  general: {
-    domain_required: boolean;
-    authoritative: boolean;
-    local_server: string;
-    local_domain: string;
-    expand_hosts: boolean;
-    rebind_protection: boolean;
-    dns_forwardings: string[];
-    cache_size: number;
-  };
-  static_leases: StaticLease[];
-  hostnames: HostnameRecord[];
-  dhcp: {
-    enabled: boolean;
-    start: number;
-    limit: number;
-    lease_time: string;
-    options: string[];
-  };
-  active_leases: ActiveLease[];
-  resolv: {
-    ignore_resolv: boolean;
-    resolv_file: string;
-    hosts_files: string[];
-  };
-  advanced: {
-    log_queries: boolean;
-    sequential_ip: boolean;
-    max_leases: number;
-  };
-}
-
 // ───────── firewall (mirrors crates/lanfold-proto/src/firewall.rs) ─────────
 
 export type FwPolicy = "accept" | "reject" | "drop";
@@ -341,10 +279,75 @@ export interface NetworkConfig {
   interfaces: NetworkInterfaceConfig[];
 }
 
-export interface NetworkView {
-  current: NetworkConfig | null;
-  pending: NetworkConfig | null;
+/** What the agent says about one category of the apply engine (network, dhcp): applied, saved, and waiting for confirmation. */
+export interface ChangesView<C> {
+  current: C | null;
+  pending: C | null;
   waiting: ApplyWaiting | null;
+  /** The system component that applies it: `systemd-networkd`, `NetworkManager`, `dnsmasq`. */
+  backend?: string;
+  /** Optional parts of the configuration that backend supports, e.g. `dhcp_server`. */
+  features?: string[];
+}
+
+export type NetworkView = ChangesView<NetworkConfig>;
+
+// ───────── DHCP and DNS (mirrors crates/lanfold-proto/src/dhcp.rs) ─────────
+
+export interface DhcpScope {
+  interface: string;
+  start: string;
+  end: string;
+  lease_secs: number;
+  /** Announced as the gateway; absent: the interface's own address. */
+  router?: string;
+  /** Announced DNS servers; empty: this resolver. */
+  dns: string[];
+}
+
+export interface DhcpStaticLease {
+  mac: string;
+  ip: string;
+  hostname?: string;
+  /** Absent: never expires. */
+  lease_secs?: number;
+}
+
+export interface DnsRecord {
+  name: string;
+  ip: string;
+}
+
+export interface DnsSettings {
+  forwarders: string[];
+  domain?: string;
+  domain_needed: boolean;
+  rebind_protection: boolean;
+  /** Where upstream servers come from when `forwarders` is empty; absent: the system's resolv.conf. */
+  resolv_file?: string;
+  hosts_files?: string[];
+  log_queries?: boolean;
+  sequential_ip?: boolean;
+  max_leases?: number;
+  cache_size?: number;
+}
+
+export interface DhcpConfig {
+  scopes: DhcpScope[];
+  static_leases: DhcpStaticLease[];
+  records: DnsRecord[];
+  dns: DnsSettings;
+}
+
+export type DhcpView = ChangesView<DhcpConfig>;
+
+/** One entry of dnsmasq's lease file. */
+export interface DhcpLease {
+  /** Seconds since the epoch; 0: never expires. */
+  expires: number;
+  mac: string;
+  ip: string;
+  hostname?: string;
 }
 
 export interface FirewallView {
@@ -465,101 +468,65 @@ export interface DevicesState {
   };
 }
 
-export interface WanLink {
-  id: string;
+// ───────── Multi-WAN (mirrors crates/lanfold-proto/src/wan.rs) ─────────
+
+export type WanMode = "failover" | "load_balance";
+
+export interface Wan {
+  interface: string;
+  gateway: string;
+  /** Lower is preferred (failover). */
   priority: number;
-  name: string;
-  iface: string;
-  kind: string;
-  status: "active" | "standby" | "unplugged";
-  ip: string | null;
-  latency_ms: number | null;
-  loss_pct: number | null;
+  /** 1 to 100, the share of traffic (load balance). */
   weight: number;
   enabled: boolean;
-  protocol: string;
-  device: string;
-  mtu: number;
-  vlan_id: string;
-  note: string;
 }
 
-export interface WanState {
-  unapplied: number;
-  summary: {
-    active_name: string;
-    active_detail: string;
-    mode: "failover" | "load_balance" | "failover_sticky";
-    standby_label: string;
-    last_switch: string;
-    last_outage: string;
-    uptime_30d: string;
-    downtime_30d_m: number;
-  };
-  wans: WanLink[];
-  policy: {
-    mode: "failover" | "load_balance" | "failover_sticky";
-    failback: "immediate" | "wait_2m" | "never";
-    flush_conntrack: boolean;
-    use_wan_dns: boolean;
-  };
-  health_check: {
-    targets: string[];
-    interval_s: number;
-    fail_count: number;
-    recover_count: number;
-    captive_portal_fail: boolean;
-  };
-  routing_rules: { id: string; name: string; match: string; wan: string }[];
-  history: { time: string; event: string; duration: string }[];
+export interface WanHealth {
+  targets: string[];
+  interval_s: number;
+  fail_count: number;
+  recover_count: number;
 }
 
-export interface WifiIface {
-  id: string;
-  mode: "Client" | "Access Point" | "Ad-Hoc" | "Monitor";
-  essid: string;
-  bssid: string;
-  encryption: string;
-  network: string;
-  signal_dbm: number;
-  rate: string;
-  connected: boolean;
-  enabled: boolean;
-  mac_mode: "permanent" | "random" | "custom";
-  auto_connect: boolean;
+export interface WanConfig {
+  mode: WanMode;
+  wans: Wan[];
+  health: WanHealth;
 }
 
-export interface WifiRadio {
-  id: string;
-  hardware: string;
-  driver: string;
-  summary: string;
-  enabled: boolean;
-  note: string | null;
-  band_mode: string;
-  channel: string;
-  country: string;
-  tx_power: string;
-  power_saving: boolean;
-  ifaces: WifiIface[];
-}
+// ───────── Wi-Fi access points (mirrors crates/lanfold-proto/src/wifi.rs) ─────────
 
-export interface WifiScanResult {
+export type WifiSecurity = "open" | "wpa2" | "wpa3" | "wpa2_wpa3";
+export type WifiBand = "2g" | "5g";
+
+export interface AccessPoint {
+  interface: string;
   ssid: string;
-  bssid: string;
-  channel: string;
-  mode: string;
-  encryption: string;
-  signal_dbm: number;
-  in_use: boolean;
+  security: WifiSecurity;
+  /** Write only: the agent never sends it back. A save that leaves it out keeps the stored one. */
+  passphrase?: string;
+  /** A passphrase is stored. */
+  passphrase_set?: boolean;
+  band: WifiBand;
+  channel: number;
+  country: string;
+  hidden: boolean;
+  isolate_clients: boolean;
 }
 
-export interface WifiState {
-  unapplied: number;
-  radios: WifiRadio[];
-  scan_radio: string;
-  scan_time: string;
-  scan: WifiScanResult[];
+export interface WifiConfig {
+  aps: AccessPoint[];
+}
+
+/** A Wi-Fi interface the machine has and what it can do. */
+export interface Radio {
+  interface: string;
+  phy: string;
+  mac: string | null;
+  mode: string;
+  supports_ap: boolean;
+  bands: WifiBand[];
 }
 
 export interface GuestNetwork {
@@ -870,37 +837,31 @@ export interface NewUserBody {
   password: string;
 }
 
+// ───────── Plugins (GET /api/v1/plugins, mirrors lanfold-agent's plugin list) ─────────
+
+export interface PluginPermissions {
+  net_egress: string[];
+  read: string[];
+  write: string[];
+  notify: boolean;
+  storage: string;
+}
+
 export interface InstalledPlugin {
   id: string;
   name: string;
-  description: string;
   version: string;
-  enabled: boolean;
-  status: "running" | "stopped" | "update";
-  update_version?: string;
+  publisher: string;
+  state: "running" | "stopped";
+  permissions: PluginPermissions;
+  menu: { group: string; label_key: string; icon: string } | null;
 }
 
-export interface CatalogPlugin {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  author: string;
-  permissions: string[];
-  sandbox: string;
-}
-
-export interface PluginSource {
-  id: string;
-  url: string;
-  verified: boolean;
-  plugins_count: number;
-}
-
-export interface PluginsState {
-  installed: InstalledPlugin[];
-  catalog: CatalogPlugin[];
-  sources: PluginSource[];
+export interface PluginsView {
+  plugins: InstalledPlugin[];
+  /** Installed plugins that did not load or start, and why. */
+  problems: string[];
+  dir: string | null;
 }
 
 export interface AuditEntry {
@@ -928,4 +889,33 @@ export interface AuditState {
     remote_syslog: boolean;
     append_only: boolean;
   };
+}
+
+// ───────── Plugin pages (mirrors crates/lanfold-plugin-sdk/src/ui.rs) ─────────
+
+export type PluginFormat = "text" | "badge" | "time";
+
+export interface PluginStatusField {
+  key: string;
+  label_key: string;
+  format: PluginFormat;
+}
+
+export type PluginFieldKind =
+  | { type: "switch" }
+  | { type: "text"; secret_if?: string }
+  | { type: "number"; min: number; max: number }
+  | { type: "select"; options: { value: string; label_key: string }[] }
+  | { type: "list"; title?: string; add_label_key: string; default: Record<string, unknown>; fields: PluginField[] };
+
+export type PluginField = { key: string; label_key: string; hint_key?: string } & PluginFieldKind;
+
+export type PluginSection =
+  | { kind: "status"; title_key: string; method: string; fields: PluginStatusField[] }
+  | { kind: "form"; title_key: string; get: string; set: string; fields: PluginField[] }
+  | { kind: "action"; label_key: string; method: string };
+
+export interface PluginUi {
+  version: number;
+  sections: PluginSection[];
 }

@@ -291,6 +291,75 @@ pub fn parse_ip_addr(json: &str) -> Vec<IpIface> {
         .collect()
 }
 
+/// One interface of `iw dev`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IwDev {
+    pub phy: String,
+    pub interface: String,
+    pub mac: Option<String>,
+    pub mode: String,
+}
+
+/// `iw dev`: `phy#1` blocks, each with `Interface`, `addr` and `type` lines.
+pub fn parse_iw_dev(text: &str) -> Vec<IwDev> {
+    let mut out: Vec<IwDev> = Vec::new();
+    let mut phy = String::new();
+    for l in text.lines() {
+        let l = l.trim();
+        if let Some(n) = l.strip_prefix("phy#") {
+            phy = format!("phy{}", n.trim());
+        } else if let Some(name) = l.strip_prefix("Interface ") {
+            out.push(IwDev {
+                phy: phy.clone(),
+                interface: name.trim().to_owned(),
+                mac: None,
+                mode: "unknown".to_owned(),
+            });
+        } else if let Some(last) = out.last_mut() {
+            if let Some(a) = l.strip_prefix("addr ") {
+                last.mac = Some(a.trim().to_owned());
+            } else if let Some(t) = l.strip_prefix("type ") {
+                last.mode = t.trim().to_owned();
+            }
+        }
+    }
+    out
+}
+
+/// `iw phy <phy> info`: whether the card can be an access point, and which bands it has
+/// (read from the channel frequencies it lists).
+pub fn parse_iw_phy(text: &str) -> (bool, Vec<lanfold_proto::wifi::Band>) {
+    use lanfold_proto::wifi::Band;
+    let mut ap = false;
+    let mut in_modes = false;
+    let (mut g2, mut g5) = (false, false);
+    for l in text.lines() {
+        let t = l.trim();
+        if t.starts_with("Supported interface modes") {
+            in_modes = true;
+        } else if in_modes && t.starts_with("* ") {
+            ap |= t == "* AP";
+        } else if !t.starts_with("* ") {
+            in_modes = false;
+        }
+        if let Some(rest) = t.strip_prefix("* ")
+            && let Some((mhz, _)) = rest.split_once(" MHz [")
+            && let Ok(f) = mhz.trim().parse::<f64>()
+        {
+            g2 |= (2400.0..2500.0).contains(&f);
+            g5 |= (5000.0..5900.0).contains(&f);
+        }
+    }
+    let mut bands = Vec::new();
+    if g2 {
+        bands.push(Band::Ghz2);
+    }
+    if g5 {
+        bands.push(Band::Ghz5);
+    }
+    (ap, bands)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceRow {
     pub unit: String,
@@ -524,5 +593,33 @@ mod group_tests {
         assert_eq!(parse_group(text, "nobody"), None);
         assert_eq!(parse_group(text, "lanf"), None, "no prefix matches");
         assert_eq!(parse_group("garbage\nbad:x:notanumber:\n", "bad"), None);
+    }
+
+    #[test]
+    fn iw_dev_and_phy_output() {
+        use crate::parse::{parse_iw_dev, parse_iw_phy};
+        let dev = "phy#1\n\tInterface wlx1\n\t\tifindex 3\n\t\twdev 0x100000001\n\t\taddr f4:28:53:1e:94:aa\n\t\ttype managed\n\t\ttxpower 20.00 dBm\nphy#0\n\tInterface wlan0\n\t\ttype AP\n";
+        let v = parse_iw_dev(dev);
+        assert_eq!(v.len(), 2);
+        assert_eq!(
+            (
+                v[0].phy.as_str(),
+                v[0].interface.as_str(),
+                v[0].mode.as_str()
+            ),
+            ("phy1", "wlx1", "managed")
+        );
+        assert_eq!(v[0].mac.as_deref(), Some("f4:28:53:1e:94:aa"));
+        assert_eq!(
+            (v[1].phy.as_str(), v[1].mode.as_str(), v[1].mac.clone()),
+            ("phy0", "AP", None)
+        );
+        assert!(parse_iw_dev("").is_empty());
+
+        let phy = "Wiphy phy1\n\tSupported interface modes:\n\t\t * IBSS\n\t\t * managed\n\t\t * AP\n\t\t * monitor\n\tBand 1:\n\t\tFrequencies:\n\t\t\t * 2412.0 MHz [1] (20.0 dBm)\n\tBand 2:\n\t\tFrequencies:\n\t\t\t * 5180.0 MHz [36] (20.0 dBm)\n\t\t\t * 5260.0 MHz [52] (20.0 dBm) (no IR)\n";
+        use lanfold_proto::wifi::Band;
+        assert_eq!(parse_iw_phy(phy), (true, vec![Band::Ghz2, Band::Ghz5]));
+        let sta_only = "Wiphy phy2\n\tSupported interface modes:\n\t\t * managed\n\t\t * monitor\n\tBand 1:\n\t\t\t * 2412.0 MHz [1] (20.0 dBm)\n";
+        assert_eq!(parse_iw_phy(sta_only), (false, vec![Band::Ghz2]));
     }
 }

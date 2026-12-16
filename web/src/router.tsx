@@ -151,7 +151,14 @@ function pageRoute(item: NavItem) {
   });
 }
 
-const routeTree = rootRoute.addChildren([loginRoute, shellRoute.addChildren([indexRoute, ...NAV.map(pageRoute)])]);
+/** A plugin's own page, drawn from the schema the plugin sends. */
+const pluginRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/system/plugins/$id",
+  component: lazyRouteComponent(() => import("@/pages/PluginPage.tsx"), "PluginPage"),
+});
+
+const routeTree = rootRoute.addChildren([loginRoute, shellRoute.addChildren([indexRoute, ...NAV.map(pageRoute), pluginRoute])]);
 
 export const router = createRouter({ routeTree, defaultPreload: "intent" });
 

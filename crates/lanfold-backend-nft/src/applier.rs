@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lanfold_core::apply::{Applier, BoxFuture};
+use lanfold_core::health::{NetworkHealth, PROC_ROUTE};
 use lanfold_proto::firewall::FirewallConfig;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -85,9 +86,15 @@ impl Runner for SystemRunner {
     }
 }
 
+/// How long a rule change gets to let the gateway and the resolver answer again.
+const SETTLE: Duration = Duration::from_secs(2);
+
 /// Firewall category: owns `table inet lanfold` and nothing else.
 pub struct NftApplier {
     runner: Arc<dyn Runner>,
+    /// A ruleset that cuts the machine off from its gateway or its resolver is
+    /// as broken as one that is not loaded.
+    health: NetworkHealth,
 }
 
 impl std::fmt::Debug for NftApplier {
@@ -97,12 +104,20 @@ impl std::fmt::Debug for NftApplier {
 }
 
 impl NftApplier {
+    /// With a scripted `nft`; only the default route is checked, so tests never probe the network.
     pub fn new(runner: Arc<dyn Runner>) -> Self {
-        Self { runner }
+        Self {
+            runner,
+            health: NetworkHealth::route_only(PROC_ROUTE.into(), SETTLE),
+        }
     }
 
+    /// This machine: the real `nft`, and the gateway and resolver must keep answering.
     pub fn system() -> Self {
-        Self::new(Arc::new(SystemRunner::default()))
+        Self {
+            runner: Arc::new(SystemRunner::default()),
+            health: NetworkHealth::system(SETTLE),
+        }
     }
 
     async fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<CmdOutput, String> {
@@ -262,6 +277,7 @@ impl Applier for NftApplier {
             let cfg = parse(desired)?;
             cfg.validate()?;
             let script = render(&cfg);
+            self.health.remember().await;
             // Let nft check the whole script first: a syntax error must never
             // reach the kernel half-way through.
             self.load(&script, true)
@@ -280,11 +296,10 @@ impl Applier for NftApplier {
             let out = self
                 .run(&["list", "table", "inet", "lanfold"], None)
                 .await?;
-            if out.success {
-                Ok(())
-            } else {
-                Err(format!("{TABLE} is not loaded: {}", out.stderr))
+            if !out.success {
+                return Err(format!("{TABLE} is not loaded: {}", out.stderr));
             }
+            self.health.wait().await
         })
     }
 }
@@ -498,6 +513,46 @@ mod tests {
             .await
             .expect_err("gone");
         assert!(e.contains("inet lanfold is not loaded"), "{e}");
+    }
+
+    struct Answers(std::sync::atomic::AtomicBool);
+
+    impl lanfold_core::health::Probes for Answers {
+        fn gateway_answers(&self, _: std::net::Ipv4Addr) -> BoxFuture<'_, bool> {
+            Box::pin(async { true })
+        }
+        fn dns_answers<'a>(&'a self, _: &'a [std::net::IpAddr]) -> BoxFuture<'a, bool> {
+            Box::pin(async { self.0.load(std::sync::atomic::Ordering::Relaxed) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ruleset_that_cuts_the_resolver_off_is_unhealthy() {
+        let dir = std::env::temp_dir().join(format!("lf-nft-health-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test setup");
+        std::fs::write(
+            dir.join("route"),
+            "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n\
+             eth0\t00000000\t0102A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n",
+        )
+        .expect("test setup");
+        std::fs::write(dir.join("resolv.conf"), "nameserver 192.168.2.1\n").expect("test setup");
+        let dns = Arc::new(Answers(true.into()));
+        let a = NftApplier {
+            runner: Scripted::new(|_| ok("table inet lanfold {}")),
+            health: NetworkHealth::with(
+                dir.join("route"),
+                dir.join("resolv.conf"),
+                Duration::ZERO,
+                dns.clone(),
+            ),
+        };
+        a.apply(&config()).await.expect("test setup"); // remembers that DNS answered
+        a.health().await.expect("test setup");
+        dns.0.store(false, std::sync::atomic::Ordering::Relaxed);
+        let e = a.health().await.expect_err("cut off");
+        assert!(e.contains("DNS resolver stopped answering"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

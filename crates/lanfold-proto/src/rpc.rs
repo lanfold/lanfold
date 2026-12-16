@@ -65,6 +65,18 @@ pub mod method {
     /// confirm and rollback act on every pending category at once, as they do
     /// behind [`FIREWALL`].
     pub const NETWORK: &str = "network";
+    /// Params: [`super::FirewallOp`] for the DHCP and DNS category (dnsmasq).
+    pub const DHCP: &str = "dhcp";
+    /// No params. The active DHCP leases ([`crate::dhcp::Lease`]), read-only.
+    pub const DHCP_LEASES: &str = "dhcp_leases";
+    /// Params: [`super::FirewallOp`] for the Wi-Fi access point category (hostapd).
+    pub const PLUGINS: &str = "plugins";
+    pub const PLUGIN_CALL: &str = "plugin_call";
+    pub const WAN: &str = "wan";
+    pub const WAN_STATUS: &str = "wan_status";
+    pub const WIFI: &str = "wifi";
+    /// No params. The Wi-Fi interfaces and what they can do ([`crate::wifi::Radio`]).
+    pub const WIFI_RADIOS: &str = "wifi_radios";
     /// Params: [`crate::api::AuditNote`]. Appends one entry to the audit log.
     pub const AUDIT: &str = "audit";
 }
