@@ -1,6 +1,6 @@
 import { callPlugin, getPlugins, resetFakePlugins } from "./fake-plugins.ts";
 import { applyWan, configureFakeWan, confirmWan, discardWan, getWanStatus, getWanView, planWan, rollbackWan, saveWan } from "./fake-wan.ts";
-import { applyWifi, configureFakeWifi, confirmWifi, discardWifi, getWifiRadios, getWifiView, planWifi, rollbackWifi, saveWifi } from "./fake-wifi.ts";
+import { applyWifi, configureFakeWifi, confirmWifi, discardWifi, getWifiNetworks, getWifiRadios, getWifiView, joinWifi, planWifi, resetFakeJoin, rollbackWifi, saveWifi } from "./fake-wifi.ts";
 import { applyDhcp, configureFakeDhcp, confirmDhcp, discardDhcp, getDhcpLeases, getDhcpView, planDhcp, rollbackDhcp, saveDhcp } from "./fake-dhcp.ts";
 import type { ApplyHandle, UsersView } from "../src/api/types.ts";
 // Dev-only stand-in for lanfold-web's /api/v1 until the Rust server exists.
@@ -347,7 +347,12 @@ export function fakeApi(): Plugin {
         }
         if (path === "/wifi/dev" && method === "POST") {
           configureFakeWifi(((await readJson(req).catch(() => null)) as Parameters<typeof configureFakeWifi>[0] | null) ?? {});
+          resetFakeJoin();
           return sendJson(res, 200, { ok: true });
+        }
+        if (path === "/wifi/networks" && method === "GET") {
+          const r = getWifiNetworks(url.searchParams.get("interface") ?? "");
+          return "status" in r ? sendJson(res, r.status, r.body) : sendJson(res, 200, r);
         }
         if (path === "/dhcp/dev" && method === "POST") {
           configureFakeDhcp(((await readJson(req).catch(() => null)) as Parameters<typeof configureFakeDhcp>[0] | null) ?? {});
@@ -437,6 +442,7 @@ export function fakeApi(): Plugin {
             const id = typeof body?.id === "string" ? body.id : "";
             return reply(path === "/wan/confirm" ? confirmWan(id) : rollbackWan(id));
           }
+          if (path === "/wifi/join" && method === "POST") return reply(joinWifi((await readJson(req).catch(() => null)) as Parameters<typeof joinWifi>[0]));
           if (path === "/wifi/config" && method === "PUT") return reply(saveWifi(await readJson(req).catch(() => null)));
           if (path === "/wifi/apply" && method === "POST") return reply(applyWifi());
           if (path === "/wifi/discard" && method === "POST") return reply(discardWifi());

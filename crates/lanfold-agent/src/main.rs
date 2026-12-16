@@ -39,6 +39,8 @@ mod run {
         /// Run hostapd for Wi-Fi access points. Off unless asked for.
         wifi: bool,
         wifi_dir: Option<PathBuf>,
+        /// Scan for and join Wi-Fi networks through NetworkManager. Off unless asked for.
+        wifi_client: bool,
         /// Keep the default routes over several uplinks (failover, load balance). Off unless asked for.
         wan: bool,
         /// Where installed plugins live (one directory each); plugins are off without it.
@@ -75,6 +77,7 @@ mod run {
              \x20                    [--network-backend off|networkd|networkmanager|auto] [--network-dir DIR]\n\
              \x20                    [--dhcp-backend off|dnsmasq] [--dhcp-config FILE] [--dhcp-leases FILE]\n\
              \x20                    [--wifi-backend off|hostapd] [--wifi-dir DIR]\n\
+             \x20                    [--wifi-client off|networkmanager]\n\
              \x20                    [--wan-backend off|routes]\n\
              \x20                    [--plugins-dir DIR] [--plugins-data DIR] [--plugins-sandbox off|systemd]\n\
              defaults: {DEFAULT_SOCKET}, {DEFAULT_STATE_DIR}, {DEFAULT_AUDIT_LOG}, {DEFAULT_CONFIRM_WINDOW_S}, network off\n\
@@ -96,6 +99,7 @@ mod run {
             dhcp_leases: None,
             wifi: false,
             wifi_dir: None,
+            wifi_client: false,
             wan: false,
             plugins_dir: None,
             plugins_data: None,
@@ -137,6 +141,13 @@ mod run {
                 "--plugins-sandbox" => {
                     o.plugins_sandbox = match value.as_str() {
                         "systemd" => true,
+                        "off" => false,
+                        _ => return None,
+                    }
+                }
+                "--wifi-client" => {
+                    o.wifi_client = match value.as_str() {
+                        "networkmanager" => true,
                         "off" => false,
                         _ => return None,
                     }
@@ -373,6 +384,10 @@ mod run {
                 tokio::spawn(
                     lanfold_backend_wan::Monitor::new(wan.clone(), Arc::new(lanfold_backend_wan::SystemRunner)).run(),
                 );
+            }
+            #[cfg(all(target_os = "linux", feature = "backend-nm"))]
+            if opts.wifi_client {
+                agent = agent.with_wifi_client(Arc::new(lanfold_backend_nm::NmWifi::system()));
             }
             if let Some(dir) = &opts.plugins_dir {
                 let host = lanfold_plugin_host::Host {

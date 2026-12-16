@@ -31,6 +31,7 @@ import type {
   UsersView,
   WanConfig,
   Radio,
+  WifiScan,
   WifiConfig,
   LogRange,
   LogResult,
@@ -166,6 +167,14 @@ export const wifiRadiosQuery = queryOptions({
   queryKey: ["wifi-radios"],
   queryFn: ({ signal }) => getJson<Radio[]>("/wifi/radios", signal),
 });
+
+export const wifiNetworksQuery = (iface: string) =>
+  queryOptions({
+    queryKey: ["wifi-networks", iface],
+    queryFn: ({ signal }) => getJson<WifiScan>(`/wifi/networks?interface=${encodeURIComponent(iface)}`, signal),
+    retry: false,
+    staleTime: 15_000,
+  });
 
 export const dhcpLeasesQuery = queryOptions({
   queryKey: ["dhcp-leases"],

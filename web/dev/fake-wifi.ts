@@ -1,7 +1,8 @@
 // Dev-only stand-in for /api/v1/wifi/*: the hostapd category on the shared fake engine.
 
-import type { AccessPoint, Radio, WifiConfig } from "../src/api/types.ts";
+import type { AccessPoint, Radio, WifiConfig, WifiNetwork, WifiScan } from "../src/api/types.ts";
 import { createFakeEngine } from "./fake-engine.ts";
+import type { FakeError } from "./fake-firewall.ts";
 
 const CHANNELS_5G = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165, 169, 173, 177];
 
@@ -89,3 +90,40 @@ export const confirmWifi = engine.confirm;
 export const rollbackWifi = engine.rollback;
 export const discardWifi = engine.discard;
 export const getWifiRadios = () => RADIOS;
+
+// ───────── joining a network (the Wi-Fi client) ─────────
+
+const NETWORKS: WifiNetwork[] = [
+  { ssid: "dorm", bssid: "aa:bb:cc:00:00:01", signal: 82, security: "psk", frequency: 5180, in_use: true },
+  { ssid: "cafe", bssid: "aa:bb:cc:00:00:02", signal: 61, security: "open", frequency: 2437, in_use: false },
+  { ssid: "office", bssid: "aa:bb:cc:00:00:03", signal: 47, security: "enterprise", frequency: 5240, in_use: false },
+  { ssid: "neighbour", bssid: "aa:bb:cc:00:00:04", signal: 33, security: "sae", frequency: 2462, in_use: false },
+];
+let joined = "dorm";
+const saved = new Set(["dorm"]);
+
+export const resetFakeJoin = () => {
+  joined = "dorm";
+  saved.clear();
+  saved.add("dorm");
+};
+
+export function getWifiNetworks(iface: string): WifiScan | FakeError {
+  const radio = RADIOS.find((r) => r.interface === iface);
+  if (!radio || radio.mode !== "managed") return { status: 502, body: { code: "backend_failed", message_key: "error.backend_failed", detail: `${iface} is not a Wi-Fi interface NetworkManager manages` } };
+  return { interface: iface, networks: NETWORKS.map((n) => ({ ...n, in_use: n.ssid === joined })).sort((a, b) => b.signal - a.signal) };
+}
+
+/** Joins; "wrongpass1" plays a passphrase the network refuses, and the old network stays. */
+export function joinWifi(body: { interface?: string; ssid?: string; passphrase?: string } | null): { ok: true } | FakeError {
+  const fail = (detail: string, status = 502): FakeError => ({ status, body: { code: status === 400 ? "bad_params" : "backend_failed", message_key: status === 400 ? "error.not_found" : "error.backend_failed", detail } });
+  const net = NETWORKS.find((n) => n.ssid === body?.ssid);
+  if (!body?.interface || !net) return fail("that network is not in range (scan again)");
+  if (body.passphrase !== undefined && (body.passphrase.length < 8 || body.passphrase.length > 63)) return fail("the passphrase must be 8 to 63 characters", 400);
+  if (net.security === "enterprise") return fail("this network uses Enterprise security, which Lanfold cannot join yet");
+  if (net.security !== "open" && body.passphrase === undefined && !saved.has(net.ssid)) return fail("this network needs its passphrase the first time");
+  if (body.passphrase === "wrongpass1") return fail("the connection failed (wrong passphrase, or the network refused it); the previous network was restored");
+  joined = net.ssid;
+  if (net.security !== "open") saved.add(net.ssid);
+  return { ok: true };
+}

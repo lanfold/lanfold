@@ -39,6 +39,8 @@ if [ ! -e /etc/lanfold/agent.env ]; then
   cat > /etc/lanfold/agent.env <<'ENV'
 # Flags for lanfold-agent. Everything is off until you turn it on, for example:
 #   LANFOLD_AGENT_ARGS="--network-backend networkmanager --dhcp-backend dnsmasq --wan-backend routes"
+# Scan for and join Wi-Fi networks from the Wireless page (add to the flags above):
+#   --wifi-client networkmanager
 # Plugins, each as a sandboxed systemd unit:
 #   LANFOLD_AGENT_ARGS="--plugins-dir /usr/lib/lanfold/plugins --plugins-sandbox systemd"
 LANFOLD_AGENT_ARGS=""

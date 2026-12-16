@@ -190,6 +190,8 @@ pub fn router(state: AppState) -> Router {
         .route("/plugins", get(|s| proxy(s, method::PLUGINS)))
         .route("/plugins/{id}/call", post(plugin_call))
         .route("/wifi/radios", get(|s| proxy(s, method::WIFI_RADIOS)))
+        .route("/wifi/networks", get(wifi_networks))
+        .route("/wifi/join", post(wifi_join))
         .route("/users", get(users_api::list).post(users_api::create))
         .route(
             "/users/{name}",
@@ -436,6 +438,40 @@ async fn login_options(State(state): State<AppState>) -> Json<LoginOptions> {
 
 async fn proxy(State(state): State<AppState>, name: &'static str) -> Result<Json<Value>, Failure> {
     Ok(Json(state.0.agent.call(name, Value::Null).await?))
+}
+
+#[derive(Deserialize)]
+struct NetworksQuery {
+    interface: String,
+}
+
+/// Scanning only looks around, so anyone signed in may do it.
+async fn wifi_networks(
+    State(state): State<AppState>,
+    Query(q): Query<NetworksQuery>,
+) -> Result<Json<Value>, Failure> {
+    let params = serde_json::json!({"interface": q.interface});
+    Ok(Json(state.0.agent.call(method::WIFI_SCAN, params).await?))
+}
+
+/// Joining a network changes the machine's uplink, so it needs permission to change the network.
+/// The passphrase goes to the agent and nowhere else: not into the audit log, not back to the client.
+async fn wifi_join(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+    Json(req): Json<lanfold_proto::wifi::JoinRequest>,
+) -> Result<Json<Value>, Failure> {
+    require(&who, Permission::NetworkWrite)?;
+    let detail = format!("{} {}", req.interface, req.ssid);
+    let params = serde_json::to_value(&req).map_err(|e| {
+        Failure(
+            StatusCode::BAD_REQUEST,
+            ApiError::new("bad_params", "error.not_found").with_detail(e.to_string()),
+        )
+    })?;
+    let result = state.0.agent.call(method::WIFI_JOIN, params).await;
+    audit_now(&state, &who.user.name, "wifi.join", result.is_ok(), detail).await;
+    Ok(Json(result?))
 }
 
 #[derive(Deserialize)]

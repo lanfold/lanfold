@@ -1015,6 +1015,62 @@ async fn plugin_reads_are_open_and_other_calls_need_network_write() {
 }
 
 #[tokio::test]
+async fn scanning_is_open_to_everyone_but_joining_needs_network_write_and_keeps_the_passphrase_out_of_the_audit()
+ {
+    let h = harness("wifi-join");
+    let (cookie, csrf) = login_as(&h.app, "viewer").await;
+    let res = send(
+        &h.app,
+        Method::GET,
+        "/api/v1/wifi/networks?interface=wlan0",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        h.agent.calls_of("wifi_scan").pop().expect("a scan")["interface"],
+        "wlan0"
+    );
+    let join = json!({ "interface": "wlan0", "ssid": "home", "passphrase": "hunter22x" });
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/wifi/join",
+        Some(&cookie),
+        Some(&csrf),
+        Some(join.clone()),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(h.agent.calls_of("wifi_join").is_empty());
+
+    let (cookie, csrf) = login_as(&h.app, "armzi").await;
+    let res = send(
+        &h.app,
+        Method::POST,
+        "/api/v1/wifi/join",
+        Some(&cookie),
+        Some(&csrf),
+        Some(join),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        h.agent.calls_of("wifi_join").pop().expect("a join")["passphrase"],
+        "hunter22x"
+    );
+    let audit = h.agent.calls_of("audit");
+    let note = audit
+        .iter()
+        .find(|n| n["action"] == "wifi.join")
+        .expect("an audit note");
+    assert_eq!(note["detail"], "wlan0 home");
+    assert!(!note.to_string().contains("hunter22x"));
+}
+
+#[tokio::test]
 async fn only_admins_may_change_the_firewall() {
     let h = harness("fw-roles");
     for who in ["operator", "viewer"] {

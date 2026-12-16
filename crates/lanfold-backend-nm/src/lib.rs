@@ -12,6 +12,7 @@ mod bus;
 #[cfg(target_os = "linux")]
 mod dbus;
 mod settings;
+mod wifi;
 
 pub use applier::NmApplier;
 pub use bus::{
@@ -20,3 +21,4 @@ pub use bus::{
 #[cfg(target_os = "linux")]
 pub use dbus::SystemNm;
 pub use settings::{CONFIG_KEY, MARKER_KEY, NmValue, Settings, data_of, render, uuid_for};
+pub use wifi::{Ap, NmWifi, WifiBus, WifiProfile};

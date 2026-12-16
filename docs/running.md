@@ -150,7 +150,18 @@ confirm and rollback act on every pending category at once, the firewall's inclu
   under-voltage, and the same sequence in a container (systemd 255, DHCP on a veth) did not
   reconfigure the unrelated link, so the cause is not established.
 
-### Plugins
+### Joining a Wi-Fi network (client)
+
+Off by default. `--wifi-client networkmanager` lets the Wireless page scan for networks and join one with an interface
+NetworkManager manages (`GET /api/v1/wifi/networks?interface=IF`, `POST /api/v1/wifi/join`). Scanning needs only a
+signed-in user; joining needs `network_write` and is recorded in the audit log (interface and network name, never the
+passphrase). The passphrase goes to NetworkManager over D-Bus and is stored in the profile `lanfold-wifi:<ssid>`; the API
+never returns it. A network you saved yourself (desktop, `nmcli`) is used as it is when no passphrase is given and is never
+edited or deleted. Joining is not an apply-with-rollback change: if the new network does not come up within 30 seconds,
+Lanfold removes the profile it just made and re-activates the previous one. WEP and enterprise (802.1X) networks are
+listed but cannot be joined yet, and there is no disconnect button. Not tested against a real join yet: the scan was.
+
+## Plugins
 
 Off by default. `--plugins-dir DIR` (each plugin in `DIR/<id>/` with `manifest.toml` and `bin/lanfold-plugin-<id>`)
 makes the agent start every valid plugin as its own process (sockets in `<socket dir>/plugins/`, data in

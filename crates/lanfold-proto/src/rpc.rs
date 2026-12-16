@@ -77,6 +77,8 @@ pub mod method {
     pub const WIFI: &str = "wifi";
     /// No params. The Wi-Fi interfaces and what they can do ([`crate::wifi::Radio`]).
     pub const WIFI_RADIOS: &str = "wifi_radios";
+    pub const WIFI_SCAN: &str = "wifi_scan";
+    pub const WIFI_JOIN: &str = "wifi_join";
     /// Params: [`crate::api::AuditNote`]. Appends one entry to the audit log.
     pub const AUDIT: &str = "audit";
 }

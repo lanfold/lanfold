@@ -79,6 +79,8 @@ pub struct Agent {
     pub(crate) wan_up: Option<WanUp>,
     /// Installed plugins, when the agent was started with `--plugins-dir`.
     pub(crate) plugins: Option<Arc<crate::plugins::Plugins>>,
+    /// Scans for and joins Wi-Fi networks, when the agent was started with `--wifi-client`.
+    pub(crate) wifi_client: Option<Arc<dyn lanfold_core::wifi::WifiClient>>,
 }
 
 #[derive(Clone)]
@@ -171,6 +173,13 @@ impl Agent {
     #[must_use]
     pub fn with_audit(mut self, audit: Arc<dyn lanfold_core::audit::Audit>) -> Self {
         self.audit = Some(audit);
+        self
+    }
+
+    /// Joins Wi-Fi networks as a client.
+    #[must_use]
+    pub fn with_wifi_client(mut self, c: Arc<dyn lanfold_core::wifi::WifiClient>) -> Self {
+        self.wifi_client = Some(c);
         self
     }
 
@@ -421,6 +430,44 @@ impl Agent {
             }
             method::WAN_STATUS => json(&self.wan_status()),
             method::WIFI_RADIOS => json(&self.wifi_radios().await),
+            method::WIFI_SCAN => {
+                #[derive(serde::Deserialize)]
+                struct Q {
+                    interface: String,
+                }
+                match (
+                    serde_json::from_value::<Q>(req.params.clone()),
+                    &self.wifi_client,
+                ) {
+                    (Ok(q), Some(c)) if lanfold_proto::network::is_ifname(&q.interface) => c
+                        .scan(&q.interface)
+                        .await
+                        .map_err(wifi_failed)
+                        .and_then(|s| json(&s)),
+                    (Ok(_), Some(_)) => Err(bad_param("interface")),
+                    (Ok(_), None) => Err(wifi_off()),
+                    (Err(e), _) => Err(bad_params(&e)),
+                }
+            }
+            method::WIFI_JOIN => {
+                match (
+                    serde_json::from_value::<lanfold_proto::wifi::JoinRequest>(req.params.clone()),
+                    &self.wifi_client,
+                ) {
+                    (Ok(j), Some(c)) => match j.validate() {
+                        Ok(()) => c
+                            .join(&j)
+                            .await
+                            .map_err(wifi_failed)
+                            .and_then(|()| json(&serde_json::json!({"ok": true}))),
+                        Err(e) => {
+                            Err(ApiError::new("bad_params", "error.not_found").with_detail(e))
+                        }
+                    },
+                    (Ok(_), None) => Err(wifi_off()),
+                    (Err(e), _) => Err(bad_params(&e)),
+                }
+            }
             method::METRICS => match serde_json::from_value::<MetricsQuery>(req.params.clone()) {
                 Ok(q) => json(&self.metrics(q)),
                 Err(e) => Err(bad_params(&e)),
@@ -1148,6 +1195,15 @@ fn owner_of(_dir: &str, _users: &HashMap<u32, String>) -> String {
 
 fn bad_params(e: &serde_json::Error) -> ApiError {
     ApiError::new("bad_params", "error.not_found").with_detail(e.to_string())
+}
+
+fn wifi_failed(e: String) -> ApiError {
+    ApiError::new("backend_failed", "error.backend_failed").with_detail(e)
+}
+
+fn wifi_off() -> ApiError {
+    ApiError::new("agent_unavailable", "error.agent_unavailable")
+        .with_detail("the agent was started without --wifi-client")
 }
 
 fn bad_param(name: &str) -> ApiError {

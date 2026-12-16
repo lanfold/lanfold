@@ -619,6 +619,7 @@ dependencies = [
 name = "lanfold-core"
 version = "0.0.1"
 dependencies = [
+ "lanfold-proto",
  "serde",
  "serde_json",
  "thiserror",

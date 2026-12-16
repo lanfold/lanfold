@@ -60,3 +60,38 @@ test.describe("wifi access points @desktop", () => {
     expect(cfg.pending.aps[0].passphrase_set).toBe(true);
   });
 });
+
+test.describe("joining a network @desktop", () => {
+  test("lists what a scan finds and marks the network in use", async ({ page }) => {
+    await open(page);
+    const home = page.getByRole("row", { name: /^dorm/ }).first();
+    await expect(home.getByText("Connected")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "cafe", exact: true })).toBeVisible();
+    // Enterprise networks cannot be joined yet.
+    await expect(page.getByRole("row", { name: /office/ }).getByText("Not supported yet")).toBeVisible();
+  });
+
+  test("an open network joins without a passphrase", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Join cafe" }).click();
+    await expect(page.getByRole("dialog").getByLabel("Passphrase")).toHaveCount(0);
+    await page.getByRole("dialog").getByRole("button", { name: "Join", exact: true }).click();
+    await expect(page.getByText("Joined cafe")).toBeVisible();
+    await expect(page.getByRole("row", { name: /cafe/ }).getByText("Connected")).toBeVisible();
+  });
+
+  test("a wrong passphrase is reported and the old network stays", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Join neighbour" }).click();
+    const dlg = page.getByRole("dialog");
+    await dlg.getByLabel("Passphrase").fill("short");
+    await expect(dlg.getByRole("button", { name: "Join", exact: true })).toBeDisabled();
+    await dlg.getByLabel("Passphrase").fill("wrongpass1");
+    await dlg.getByRole("button", { name: "Join", exact: true }).click();
+    await expect(page.getByText("the previous network was restored")).toBeVisible();
+    // The dialog stays open on a failure, so the passphrase can be fixed.
+    await expect(dlg).toBeVisible();
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("row", { name: /dorm/ }).getByText("Connected")).toBeVisible();
+  });
+});

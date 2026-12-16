@@ -37,6 +37,8 @@ pub const AUTOCONNECT_PRIORITY: i32 = 100;
 pub enum NmValue {
     /// `s`
     Str(String),
+    /// `ay`: raw bytes (an SSID).
+    Bytes(Vec<u8>),
     /// `u`
     U32(u32),
     /// `i`

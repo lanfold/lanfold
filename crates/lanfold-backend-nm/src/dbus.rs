@@ -9,6 +9,7 @@ use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
 use crate::bus::{Device, NmBus, Profile};
 use crate::settings::{NmValue, Settings, data_of};
+use crate::wifi::{Ap, DEVICE_WIFI, STABLE_ID_PREFIX, WifiBus, WifiProfile};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -18,6 +19,9 @@ const SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
 const CONNECTION_IFACE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const DEVICE_IFACE: &str = "org.freedesktop.NetworkManager.Device";
 const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
+const WIRELESS_IFACE: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const ACTIVE_IFACE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const UNKNOWN_DEVICE: &str = "org.freedesktop.NetworkManager.UnknownDevice";
 
 type Raw = HashMap<String, HashMap<String, OwnedVariant>>;
@@ -37,6 +41,7 @@ fn err(what: &str) -> impl Fn(zbus::Error) -> String + '_ {
 pub(crate) fn to_variant(v: &NmValue) -> Variant<'static> {
     match v {
         NmValue::Str(s) => Variant::from(s.clone()),
+        NmValue::Bytes(b) => Variant::from(b.clone()),
         NmValue::U32(n) => Variant::U32(*n),
         NmValue::I32(n) => Variant::I32(*n),
         NmValue::Bool(b) => Variant::Bool(*b),
@@ -206,6 +211,201 @@ impl NmBus for SystemNm {
     }
 }
 
+impl SystemNm {
+    async fn property(&self, path: &str, iface: &str, name: &str) -> Result<OwnedVariant, String> {
+        let p = self.proxy(path, PROPERTIES_IFACE).await?;
+        p.call("Get", &(iface, name)).await.map_err(err(name))
+    }
+
+    /// The object a property points at; `None` for "/" (nothing).
+    async fn property_path(
+        &self,
+        path: &str,
+        iface: &str,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        let v = self.property(path, iface, name).await?;
+        let p = OwnedObjectPath::try_from(v).map_err(|e| format!("{name}: {e}"))?;
+        Ok((p.as_str() != "/").then(|| p.as_str().to_owned()))
+    }
+
+    async fn last_scan(&self, device: &str) -> Option<i64> {
+        let v = self
+            .property(device, WIRELESS_IFACE, "LastScan")
+            .await
+            .ok()?;
+        i64::try_from(v).ok()
+    }
+
+    async fn ap(&self, path: &str) -> Result<Ap, String> {
+        let p = self.proxy(path, PROPERTIES_IFACE).await?;
+        let mut all: HashMap<String, OwnedVariant> = p
+            .call("GetAll", &(AP_IFACE,))
+            .await
+            .map_err(err("GetAll"))?;
+        let mut take = |k: &str| {
+            all.remove(k)
+                .ok_or_else(|| format!("access point without {k}"))
+        };
+        let u32_of = |v: OwnedVariant| u32::try_from(v).map_err(|e| e.to_string());
+        Ok(Ap {
+            ssid: Vec::<u8>::try_from(take("Ssid")?).map_err(|e| e.to_string())?,
+            bssid: String::try_from(take("HwAddress")?).map_err(|e| e.to_string())?,
+            signal: u8::try_from(take("Strength")?).map_err(|e| e.to_string())?,
+            frequency: u32_of(take("Frequency")?)?,
+            flags: u32_of(take("Flags")?)?,
+            wpa: u32_of(take("WpaFlags")?)?,
+            rsn: u32_of(take("RsnFlags")?)?,
+        })
+    }
+}
+
+impl WifiBus for SystemNm {
+    fn wifi_device<'a>(
+        &'a self,
+        interface: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            Ok(NmBus::device(self, interface)
+                .await?
+                .filter(|d| d.kind == DEVICE_WIFI)
+                .map(|d| d.path))
+        })
+    }
+
+    fn scan<'a>(&'a self, device: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let before = self.last_scan(device).await;
+            let Ok(p) = self.proxy(device, WIRELESS_IFACE).await else {
+                return;
+            };
+            let options: HashMap<&str, Variant<'_>> = HashMap::new();
+            // Refused when the last scan was seconds ago: the list we have is current enough.
+            if p.call::<_, _, ()>("RequestScan", &(options,))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            for _ in 0..24 {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                if self.last_scan(device).await != before {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn access_points<'a>(&'a self, device: &'a str) -> BoxFuture<'a, Result<Vec<Ap>, String>> {
+        Box::pin(async move {
+            let p = self.proxy(device, WIRELESS_IFACE).await?;
+            let paths: Vec<OwnedObjectPath> = p
+                .call("GetAllAccessPoints", &())
+                .await
+                .map_err(err("GetAllAccessPoints"))?;
+            let mut out = Vec::with_capacity(paths.len());
+            for path in paths {
+                // An access point that vanished between the list and the read is skipped.
+                if let Ok(ap) = self.ap(path.as_str()).await {
+                    out.push(ap);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn active_bssid<'a>(
+        &'a self,
+        device: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            match self
+                .property_path(device, WIRELESS_IFACE, "ActiveAccessPoint")
+                .await?
+            {
+                Some(p) => Ok(self.ap(&p).await.ok().map(|a| a.bssid)),
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn active_profile<'a>(
+        &'a self,
+        device: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            match self
+                .property_path(device, DEVICE_IFACE, "ActiveConnection")
+                .await?
+            {
+                Some(active) => {
+                    self.property_path(&active, ACTIVE_IFACE, "Connection")
+                        .await
+                }
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn wifi_profiles(&self) -> BoxFuture<'_, Result<Vec<WifiProfile>, String>> {
+        Box::pin(async move {
+            let settings = self.proxy(SETTINGS_PATH, SETTINGS_IFACE).await?;
+            let paths: Vec<OwnedObjectPath> = settings
+                .call("ListConnections", &())
+                .await
+                .map_err(err("ListConnections"))?;
+            let mut out = Vec::new();
+            for path in paths {
+                let path = path.as_str().to_owned();
+                let c = self.proxy(&path, CONNECTION_IFACE).await?;
+                let Ok(mut raw) = c.call::<_, _, Raw>("GetSettings", &()).await else {
+                    continue;
+                };
+                let Some(ssid) = raw
+                    .get_mut("802-11-wireless")
+                    .and_then(|w| w.remove("ssid"))
+                    .and_then(|v| Vec::<u8>::try_from(v).ok())
+                else {
+                    continue; // not a Wi-Fi profile
+                };
+                let ours = take_string(&mut raw, "connection", "stable-id")
+                    .is_some_and(|s| s.starts_with(STABLE_ID_PREFIX));
+                out.push(WifiProfile { path, ssid, ours });
+            }
+            Ok(out)
+        })
+    }
+
+    fn add_and_activate<'a>(
+        &'a self,
+        settings: &'a Settings,
+        device: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let nm = self.proxy(NM_PATH, NM_IFACE).await?;
+            let dev = zbus::ObjectPath::try_from(device).map_err(|e| e.to_string())?;
+            let none = zbus::ObjectPath::try_from("/").map_err(|e| e.to_string())?;
+            let (profile, _active): (OwnedObjectPath, OwnedObjectPath) = nm
+                .call("AddAndActivateConnection", &(to_wire(settings), dev, none))
+                .await
+                .map_err(err("AddAndActivateConnection"))?;
+            Ok(profile.as_str().to_owned())
+        })
+    }
+
+    fn start<'a>(&'a self, profile: &'a str, device: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        NmBus::activate(self, profile, device)
+    }
+
+    fn remove<'a>(&'a self, profile: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        NmBus::delete(self, profile)
+    }
+
+    fn state<'a>(&'a self, device: &'a str) -> BoxFuture<'a, Result<u32, String>> {
+        NmBus::device_state(self, device)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -278,6 +478,40 @@ mod tests {
                 let state = nm.device_state(&d.path).await.unwrap();
                 eprintln!("  {name}: type {} state {state}", d.kind);
             }
+        }
+    }
+
+    /// Reads the access points NetworkManager already knows and the joined one. No scan is
+    /// requested and nothing changes. `cargo test -- --ignored live_wifi`.
+    #[tokio::test]
+    #[ignore = "needs a running NetworkManager with a Wi-Fi device"]
+    async fn live_wifi_read_only() {
+        let nm = SystemNm::default();
+        for name in std::fs::read_dir("/sys/class/net").unwrap() {
+            let name = name.unwrap().file_name().into_string().unwrap();
+            let Some(dev) = WifiBus::wifi_device(&nm, &name).await.unwrap() else {
+                continue;
+            };
+            let aps = WifiBus::access_points(&nm, &dev).await.unwrap();
+            let bssid = WifiBus::active_bssid(&nm, &dev).await.unwrap();
+            let profile = WifiBus::active_profile(&nm, &dev).await.unwrap();
+            eprintln!(
+                "{name}: {} access points, joined {bssid:?}, profile {profile:?}",
+                aps.len()
+            );
+            for a in aps.iter().take(5) {
+                eprintln!(
+                    "  {:?} {} {}% sec {:?}",
+                    String::from_utf8_lossy(&a.ssid),
+                    a.bssid,
+                    a.signal,
+                    crate::wifi::security_of(a.flags, a.wpa, a.rsn)
+                );
+            }
+            eprintln!(
+                "{} wifi profiles",
+                WifiBus::wifi_profiles(&nm).await.unwrap().len()
+            );
         }
     }
 }

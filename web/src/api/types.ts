@@ -529,6 +529,23 @@ export interface Radio {
   bands: WifiBand[];
 }
 
+export type NetSecurity = "open" | "psk" | "sae" | "wep" | "enterprise" | "unsupported";
+
+/** A network seen in a scan (one per SSID, the strongest access point). */
+export interface WifiNetwork {
+  ssid: string;
+  bssid: string;
+  signal: number;
+  security: NetSecurity;
+  frequency: number;
+  in_use: boolean;
+}
+
+export interface WifiScan {
+  interface: string;
+  networks: WifiNetwork[];
+}
+
 export interface GuestNetwork {
   id: string;
   name: "lan" | "guest" | "iot";

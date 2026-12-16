@@ -281,3 +281,112 @@ mod tests {
         }
     }
 }
+
+// ───────────────────────── Wi-Fi client (join a network) ─────────────────────────
+
+/// How a network protects itself, as far as joining it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetSecurity {
+    Open,
+    /// WPA / WPA2 (also WPA2/WPA3 transition networks) with a passphrase.
+    Psk,
+    /// WPA3 with a passphrase.
+    Sae,
+    Wep,
+    /// 802.1X (username and certificate).
+    Enterprise,
+    /// Something else (for example enhanced open).
+    Unsupported,
+}
+
+impl NetSecurity {
+    /// Whether Lanfold can join it.
+    pub fn joinable(self) -> bool {
+        matches!(self, Self::Open | Self::Psk | Self::Sae)
+    }
+}
+
+/// A network seen in a scan; one entry per SSID, the strongest access point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Network {
+    pub ssid: String,
+    pub bssid: String,
+    /// 0 to 100.
+    pub signal: u8,
+    pub security: NetSecurity,
+    /// MHz.
+    pub frequency: u32,
+    /// The interface is joined to it now.
+    pub in_use: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scan {
+    pub interface: String,
+    /// Strongest first.
+    pub networks: Vec<Network>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct JoinRequest {
+    pub interface: String,
+    pub ssid: String,
+    /// Needed the first time for a network that has one; left out to use the saved one.
+    /// Never logged and never sent back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for JoinRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JoinRequest")
+            .field("interface", &self.interface)
+            .field("ssid", &self.ssid)
+            .field("passphrase", &self.passphrase.as_ref().map(|_| "<set>"))
+            .finish()
+    }
+}
+
+impl JoinRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if !is_ifname(&self.interface) {
+            return Err(format!("{:?} is not an interface name", self.interface));
+        }
+        if self.ssid.is_empty() || self.ssid.len() > 32 {
+            return Err("the network name must be 1 to 32 bytes".into());
+        }
+        if let Some(p) = &self.passphrase
+            && !(MIN_PASSPHRASE..=MAX_PASSPHRASE).contains(&p.len())
+        {
+            return Err(format!(
+                "the passphrase must be {MIN_PASSPHRASE} to {MAX_PASSPHRASE} characters"
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    #[test]
+    fn a_join_request_is_checked_and_never_prints_its_passphrase() {
+        let ok = |ssid: &str, pass: Option<&str>| JoinRequest {
+            interface: "wlan0".into(),
+            ssid: ssid.into(),
+            passphrase: pass.map(Into::into),
+        };
+        assert!(ok("home", Some("longenough")).validate().is_ok());
+        assert!(ok("home", None).validate().is_ok());
+        assert!(ok("", None).validate().is_err());
+        assert!(ok(&"x".repeat(33), None).validate().is_err());
+        assert!(ok("home", Some("short")).validate().is_err());
+        let shown = format!("{:?}", ok("home", Some("hunter22x")));
+        assert!(
+            !shown.contains("hunter22x") && shown.contains("<set>"),
+            "{shown}"
+        );
+    }
+}

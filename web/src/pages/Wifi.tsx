@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Info, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useChanges } from "./changes.tsx";
+import { ClientSection } from "./wifi-client.tsx";
 
 const SECURITY: WifiSecurity[] = ["wpa2", "wpa3", "wpa2_wpa3", "open"];
 const BAND_TEXT: Record<WifiBand, string> = { "2g": "2.4 GHz", "5g": "5 GHz" };
@@ -166,6 +167,8 @@ export function WifiPage() {
           <AlertDescription>{t("wifi.manager_note")}</AlertDescription>
         </Alert>
       ) : null}
+
+      <ClientSection radios={radios.data ?? []} canJoin={session.data?.user.role === "admin"} />
 
       <Section
         title={t("wifi.aps.title")}
