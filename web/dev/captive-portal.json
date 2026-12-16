@@ -110,6 +110,7 @@
          {
           "add_label_key": "captive.step.form_add",
           "default": {
+           "chap": false,
            "name": "",
            "secret": false,
            "value": ""
@@ -130,6 +131,12 @@
            {
             "key": "secret",
             "label_key": "captive.field.secret",
+            "type": "switch"
+           },
+           {
+            "hint_key": "captive.field.chap_hint",
+            "key": "chap",
+            "label_key": "captive.field.chap",
             "type": "switch"
            }
           ],
@@ -170,6 +177,8 @@
    "captive.config.profiles": "Portals",
    "captive.config.profiles_add": "Add portal",
    "captive.config.title": "Settings",
+   "captive.field.chap": "MikroTik Hotspot (CHAP)",
+   "captive.field.chap_hint": "Send MD5(id + value + challenge) read from the portal's login page, as MikroTik's own page does. Use it on the password field.",
    "captive.field.name": "Field name",
    "captive.field.secret": "Secret (password)",
    "captive.field.value": "Value",
@@ -210,6 +219,8 @@
    "captive.config.profiles": "Portal",
    "captive.config.profiles_add": "เพิ่ม portal",
    "captive.config.title": "ตั้งค่า",
+   "captive.field.chap": "MikroTik Hotspot (CHAP)",
+   "captive.field.chap_hint": "ส่ง MD5(id + ค่า + challenge) ที่อ่านจากหน้า login ของ portal เหมือนหน้าของ MikroTik ใช้กับช่องรหัสผ่าน",
    "captive.field.name": "ชื่อช่อง",
    "captive.field.secret": "ความลับ (รหัสผ่าน)",
    "captive.field.value": "ค่า",
