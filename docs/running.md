@@ -97,9 +97,25 @@ working beside it. The structured model (zones, traffic rules, port forwards, NA
 
 Only admins can change the firewall; everyone signed in can read it.
 
-## Changing interface addressing (systemd-networkd)
+## Changing interface addressing
 
-Off by default. Start the agent with `--network-dir /etc/systemd/network` and the Interfaces page
+Off by default: changing a machine's addressing has to be asked for. Pick the backend with
+`--network-backend`:
+
+| Value | Backend |
+|---|---|
+| `off` (default) | none; the Interfaces page is read-only |
+| `networkd` | systemd-networkd, files in `--network-dir` (default `/etc/systemd/network`) |
+| `networkmanager` | NetworkManager over D-Bus |
+| `auto` | the one that is running: NetworkManager if it owns its bus name, else networkd, else off |
+
+`--network-dir DIR` on its own still means networkd. The agent prints the backend it picked, and
+`GET /api/v1/network/config` names it (`backend`) with the optional settings it supports
+(`features`): the dialog offers a DHCP server only when `dhcp_server` is listed.
+
+### systemd-networkd
+
+Start the agent with `--network-backend networkd` (or `--network-dir /etc/systemd/network`) and the Interfaces page
 gets a **Configure** button per interface (administrators only): DHCP or static addresses, gateway,
 DNS and MTU. It uses the same save, plan, apply, confirm-or-roll-back flow as the firewall, over the
 `network` category (`/api/v1/network/{config,plan,apply,confirm,rollback,discard}`; plan, apply,
@@ -111,8 +127,15 @@ confirm and rollback act on every pending category at once, the firewall's inclu
   interface Lanfold manages, its file wins; interfaces that are not listed are left alone.
 - Applying runs `networkctl reload`, then `networkctl reconfigure <interface>` for each changed one.
   A link that does not exist makes the apply fail and roll back.
-- Health check: if the machine had an IPv4 default route before the apply, it must have one after
-  (given up to 15 s for DHCP). A box that never had one is not failed for lacking one.
+- Health check (shared by both network backends and the firewall): what the machine had before the apply it must
+  have after, given up to 15 s for DHCP to settle: an IPv4 default route, a default gateway that
+  answers `ping`, a resolver from `/etc/resolv.conf` that answers a DNS query (the first three are
+  tried). Anything that did not work before is not required, so a LAN-only or offline box is never
+  failed for lacking it. A machine without `ping` skips the gateway check. Whether the panel is
+  reachable is not checked: if it is not, nobody can confirm, and the window rolls the change back.
+  The check runs after the apply and every second of the confirmation window. The firewall adds it to
+  its own check (the `inet lanfold` table is loaded): a ruleset that cuts the machine off from its gateway
+  or its resolver is rolled back (2 s to answer again), measured against what worked just before that apply.
 - A gateway must be inside one of the interface's own subnets: the usual way to lock yourself out.
 - Do not point this at the interface you reach the panel through unless you mean to: the 90 s
   confirmation window is the safety net, and it only helps if the change keeps you connected or you
@@ -126,6 +149,124 @@ confirm and rollback act on every pending category at once, the firewall's inclu
   panel was unreachable and the change was rolled back at the next boot. The Pi was also logging
   under-voltage, and the same sequence in a container (systemd 255, DHCP on a veth) did not
   reconfigure the unrelated link, so the cause is not established.
+
+### Plugins
+
+Off by default. `--plugins-dir DIR` (each plugin in `DIR/<id>/` with `manifest.toml` and `bin/lanfold-plugin-<id>`)
+makes the agent start every valid plugin as its own process (sockets in `<socket dir>/plugins/`, data in
+`--plugins-data`, default `/var/lib/lanfold/plugins/<id>`). A plugin that fails to start is reported in the agent log
+and in `GET /api/v1/plugins`; the others still run. A plugin exits by itself when the agent dies. Calls:
+`POST /api/v1/plugins/<id>/call` with `{"method": ..., "params": ...}`; `status` and `*.get` need only a signed-in
+user, every other method needs `network_write`. Not there yet: the `.lfp` installer and signatures,
+restarting a crashed plugin and enforcing `net_egress` beyond "none".
+
+### Sandbox
+
+With `--plugins-sandbox systemd` the agent starts each plugin as `lanfold-plugin@<id>.service` instead of as its own child.
+`packaging/install-local.sh` installs `packaging/systemd/lanfold-plugin@.service` and creates `/usr/lib/lanfold/plugins`; turn it on with the `LANFOLD_AGENT_ARGS` line in `/etc/lanfold/agent.env`. The unit gives the plugin a throwaway user
+(`DynamicUser`), a read-only system, no home, no capabilities, no new privileges, a syscall filter, a memory cap, and only
+two writable places: `/run/lanfold-plugin-<id>` and `/var/lib/lanfold-plugin/<id>`. A manifest with an empty `net_egress`
+also gets `PrivateNetwork=yes` (no network at all); any other value gets the host's network, because per-host filtering
+is not enforced yet. The plugins directory must be readable by other users. A sandboxed plugin keeps running if the agent
+stops; the next agent start restarts it. Check it on a real systemd with `sudo bash tests/e2e/plugin-sandbox.sh`
+(installs the unit under `/run`, removes everything on exit).
+
+A plugin's page (`/system/plugins/<id>`, linked from the list) is drawn from the schema the plugin returns for `plugin.ui`
+(`lanfold_plugin_sdk::ui`: status, form and action sections; fields switch, text with write-only secrets, number, select and
+nested lists) and its texts from `plugin.i18n`. Everything on it is read through the same call API, so it needs no new rights.
+First plugin: `plugin-captive-portal` (sibling repository).
+
+### Multi-WAN (routes)
+
+Off by default. Start the agent (as root) with `--wan-backend routes`. Each WAN is an interface plus a **fixed IPv4
+gateway**; Lanfold writes the IPv4 default routes itself, tagged `proto 99`, and removes only those (routes from DHCP,
+NetworkManager or you are never touched). Failover: one route per working WAN, metric `10 + priority`, so the kernel
+takes the best live one (a DHCP default route at metric 100 loses to it, so give a WAN to Lanfold only on purpose).
+Load balance: one multipath route with each working WAN's weight. A monitor pings the health targets through each
+enabled WAN (`ping -I`) every `interval_s`; a verdict flips after `fail_count` bad or `recover_count` good rounds in
+a row, and only then are the routes rewritten. A new configuration starts with every enabled WAN counted as up.
+`GET /api/v1/wan/status` lists the WANs the monitor sees as up.
+
+Real test, no root needed (private namespaces, two veth uplinks): `bash tests/e2e/wan.sh`.
+
+### Wi-Fi access points (hostapd)
+
+Off by default. Start the agent (as root) with `--wifi-backend hostapd` (and `--wifi-dir DIR`, default
+`/etc/lanfold/hostapd`). Install `hostapd` and the template unit `packaging/systemd/lanfold-hostapd@.service`
+once. Each access point is one instance, `lanfold-hostapd@<interface>`, with its config in `<dir>/<interface>.conf`
+(mode 0600, it holds the passphrase). The unit starts only while that file exists. The passphrase is write-only:
+the API returns `passphrase_set` and a save that leaves it out keeps the stored one. Health is "unit active and
+the interface is in AP mode". `GET /api/v1/wifi/radios` lists the Wi-Fi interfaces from `iw`.
+
+Limit: tell NetworkManager to leave the interface alone (`nmcli device set <if> managed no`), Lanfold does not.
+Real test: `sudo apt install hostapd`, build with `cargo test -p lanfold-backend-hostapd --test real_hostapd --no-run`,
+then `sudo bash tests/e2e/hostapd.sh` (virtual radios from `mac80211_hwsim`). Not run in CI.
+
+### DHCP and DNS (dnsmasq)
+
+Off by default. Start the agent with `--dhcp-backend dnsmasq` (and, only if you must, `--dhcp-config FILE`,
+default `/etc/lanfold/dnsmasq/lanfold.conf`, and `--dhcp-leases FILE`, default `/var/lib/lanfold/dnsmasq.leases`).
+The agent has to run as root: it manages a systemd unit.
+
+Lanfold runs **its own dnsmasq**, apart from any `dnsmasq.service` the distro ships. Install the unit once
+(`packaging/systemd/lanfold-dnsmasq.service` into `/etc/systemd/system/`, then `systemctl daemon-reload`). It starts
+only while Lanfold's config file exists: an apply writes the file, has dnsmasq check it (`dnsmasq --test`, a
+rejected config never replaces the running one), enables and restarts the unit; with nothing to serve it removes
+the file and stops the unit. Without the unit an apply fails and says so.
+
+What the desired state holds (`/api/v1/dhcp/config`, same save, plan, apply, confirm and rollback as the network,
+permission `network_write`; `/api/v1/dhcp/leases` lists the active leases):
+
+- **Scopes**, one per LAN interface: the pool, the lease time, the router and the DNS servers announced. The pool
+  must lie in the interface's own subnet; dnsmasq ignores a range that does not.
+- **Static leases**: a MAC to an IPv4 address, optionally with a hostname and a lease time (none: never expires).
+- **DNS records** only this LAN's resolver knows (`0.0.0.0` blocks a name), upstream **forwarders** (none: the
+  system's `resolv.conf`), the LAN's **domain**, and two protections that are on by default (no forwarding of names
+  without a dot, DNS-rebinding protection).
+
+- **Resolver sources and extras**: a resolv file for the upstream servers (used when no forwarders are set), more
+  hosts files, query logging, sequential address allocation, a lease limit and the DNS cache size.
+
+Before it touches the unit an apply checks that each scope's interface exists, has an IPv4 address, and that the
+whole pool lies in one of its subnets; otherwise it fails and rolls back. (The network category applies first, so an
+address set in the same change counts.)
+
+dnsmasq binds only the interfaces of its scopes and never the loopback, so it does not clash with systemd-resolved's
+stub listener on `127.0.0.53`. Health after an apply: the unit must still be running a moment after it started (a dnsmasq that cannot bind exits
+at once), and dnsmasq must answer a DNS query (`version.bind`, which it answers itself, so a dead upstream does not
+count against it) on the address of every interface it serves.
+
+Tested against a real dnsmasq, a real DHCP client and real DNS queries in private namespaces:
+`bash tests/e2e/dnsmasq.sh` (CI job `dnsmasq`). Not covered: the systemd unit itself (the test plays `systemctl`).
+
+### NetworkManager
+
+Start the agent with `--network-backend networkmanager` (or `auto` on a machine where NetworkManager
+runs). The same dialog and apply flow; underneath:
+
+- Lanfold owns only the connection profiles it creates: one per interface, named
+  `Lanfold <interface>`, with a UUID derived from the interface name. Each carries a marker
+  (a `lanfold:` prefix on `connection.stable-id`) and the configuration it was made from
+  (the rest of that string). A profile without the marker (the distro's, yours, cloud-init's) is never
+  edited or deleted; it stays where it is.
+- Lanfold's profile has `autoconnect-priority` 100, above NetworkManager's default 0, so it wins at
+  boot. Removing an interface from Lanfold deletes its profile, and NetworkManager goes back to your
+  own profile for that device.
+- Applying adds or updates the profile (stored on disk by NetworkManager) and activates it on the
+  device, then waits up to 15 s for the device to be activated. A failed activation, or an interface
+  NetworkManager does not know, makes the apply fail and roll back. A profile whose configuration
+  did not change is not re-activated.
+- Wired interfaces only for now (NetworkManager device types ethernet and veth); Wi-Fi, bridges,
+  bonds and VLANs are refused with a message.
+- No DHCP server on an interface: NetworkManager's `shared` mode also adds its own NAT rules, which
+  would fight the firewall. The dialog shows the switch disabled with the reason; the API refuses it.
+- The health check is the same as networkd's.
+- Profiles changed by hand with `nmcli` keep Lanfold's marker, so Lanfold still treats them as its
+  own, and overwrites them on the next apply that touches that interface.
+- Tested: the profile renderer and the apply/restore logic against an in-memory NetworkManager, and
+  the D-Bus types against the wire format. A read-only test against a live NetworkManager
+  (`cargo test -p lanfold-backend-nm -- --ignored live_`) lists profiles and devices. Adding,
+  updating, activating and deleting against a real NetworkManager is not covered by CI yet.
 - Not yet: IPv6 router advertisements and DHCPv6 settings, bridges/VLANs/bonds, Wi-Fi, NetworkManager
   and netplan backends. Operators cannot change addressing yet (`network_write` is admin-only).
 
@@ -154,6 +295,13 @@ sudo mkdir -p /etc/lanfold && printf '[web]\nlisten = "0.0.0.0:8080"\n' | sudo t
 sudo systemctl daemon-reload && sudo systemctl enable --now lanfold-agent lanfold-web
 printf '%s\n' "$PASSWORD" | sudo -u lanfold lanfold-web user add alice --role admin --users-file /var/lib/lanfold-web/users.toml
 ```
+
+On a machine you mean to keep, `sudo bash packaging/install-local.sh` does the steps above from binaries built with
+`cargo build --release` (it creates the `lanfold` user, installs the binaries and units, keeps every backend off, asks
+you for the first administrator's password, and can be run again to update). Backends are turned on in
+`/etc/lanfold/agent.env` (`LANFOLD_AGENT_ARGS="--network-backend networkmanager ..."`), then `systemctl restart lanfold-agent`.
+Remove it with `sudo systemctl disable --now lanfold-web lanfold-agent` and by deleting the units, `/usr/local/bin/lanfold-*`,
+`/etc/lanfold` and `/var/lib/lanfold*`.
 
 `--socket-group lanfold` makes the agent give its socket to that group (mode 0660), so the unprivileged web server can
 reach it and nobody else can. The units were checked with `systemd-analyze verify`; they have not been run under

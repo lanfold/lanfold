@@ -373,6 +373,12 @@ pub struct FirewallView {
     /// Saved but not applied.
     pub pending: Option<serde_json::Value>,
     pub waiting: Option<ApplyStatus>,
+    /// The system component that applies this category (`NetworkManager`...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Optional parts of the configuration that backend supports (`dhcp_server`...).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 /// Returned by `POST /api/v1/firewall/apply`: confirm this id before the time runs out.

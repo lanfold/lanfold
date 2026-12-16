@@ -1,767 +1,400 @@
-import { postJson, putJson } from "@/api/client.ts";
-import { lanQuery } from "@/api/queries.ts";
-import type { HostnameRecord, LanState, StaticLease } from "@/api/types.ts";
-import { FormCheckbox, FormRow, Savebar, StringListInput } from "@/components/form.tsx";
+import { dhcpLeasesQuery, sessionQuery } from "@/api/queries.ts";
+import type { DhcpConfig, DhcpScope, DnsSettings } from "@/api/types.ts";
+import { FormCheckbox, FormRow } from "@/components/form.tsx";
 import { PageHeader, Section } from "@/components/page.tsx";
 import { QueryState } from "@/components/QueryState.tsx";
-import { StatusBadge } from "@/components/status.tsx";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert.tsx";
-import { Badge } from "@/components/ui/badge.tsx";
+import { Alert, AlertDescription } from "@/components/ui/alert.tsx";
 import { Button } from "@/components/ui/button.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select.tsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table.tsx";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
 import { useI18n } from "@/i18n/index.tsx";
 import { formatDuration } from "@/lib/format.ts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
+import { Info, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useChanges } from "./changes.tsx";
 
-type Tab = "general" | "static_leases" | "hostnames" | "active_leases" | "dhcp_server" | "resolv" | "advanced";
+type Tab = "scopes" | "static" | "dns" | "resolv" | "advanced" | "active";
+
+const words = (s: string) => s.split(/[\s,]+/).filter(Boolean);
+const EMPTY: DhcpConfig = { scopes: [], static_leases: [], records: [], dns: { forwarders: [], domain_needed: true, rebind_protection: true } };
+
+/** One row of inputs followed by an Add button; the parent decides what a filled row means. */
+function AddRow(props: { fields: { id: string; label: string; value: string; set: (v: string) => void; className?: string }[]; ok: boolean; busy: boolean; onAdd: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-end gap-2 px-5 py-4">
+      {props.fields.map((f) => (
+        <div key={f.id} className="flex flex-col gap-1">
+          <label htmlFor={f.id} className="text-xs text-muted-foreground">
+            {f.label}
+          </label>
+          <Input id={f.id} className={f.className ?? "w-40 font-mono"} value={f.value} onChange={(e) => f.set(e.target.value)} />
+        </div>
+      ))}
+      <Button type="button" size="sm" disabled={!props.ok || props.busy} onClick={props.onAdd}>
+        {t("common.add")}
+      </Button>
+    </div>
+  );
+}
+
+function Remove(props: { label: string; disabled: boolean; onClick: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Button type="button" size="icon" variant="ghost" disabled={props.disabled} aria-label={t("common.remove_item", { item: props.label })} onClick={props.onClick}>
+      <Trash2 />
+    </Button>
+  );
+}
+
+const Empty = ({ children }: { children: ReactNode }) => <p className="px-5 py-6 text-sm text-muted-foreground">{children}</p>;
 
 export function LanPage() {
   const { t, lang } = useI18n();
-  const qc = useQueryClient();
-  const query = useQuery(lanQuery);
-  const [tab, setTab] = useState<Tab>("general");
-  const [draft, setDraft] = useState<LanState | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const session = useQuery(sessionQuery);
+  const flow = useChanges<DhcpConfig>("dhcp", session.data?.user.role === "admin");
+  const leases = useQuery(dhcpLeasesQuery);
+  const [tab, setTab] = useState<Tab>("scopes");
 
-  // Dialog states
-  const [leaseEdit, setLeaseEdit] = useState<StaticLease | null>(null);
-  const [leaseOpen, setLeaseOpen] = useState(false);
-  const [hostEdit, setHostEdit] = useState<HostnameRecord | null>(null);
-  const [hostOpen, setHostOpen] = useState(false);
+  const cfg: DhcpConfig = (flow.view?.pending ?? flow.view?.current) ?? EMPTY;
+  const edit = flow.canEdit;
+  // The failure is already shown as a toast; the caller only needs to know whether to clear its inputs.
+  const put = (next: Partial<DhcpConfig>) => flow.save({ ...cfg, ...next }).then(() => true, () => false);
 
-  const updateDraft = (fn: (prev: LanState) => LanState) => {
-    setDraft((prev) => {
-      const base = prev ?? query.data;
-      return base ? fn(base) : prev;
-    });
-    setDirty(true);
-  };
+  // New scope
+  const [sc, setSc] = useState({ interface: "", start: "", end: "", minutes: "720", router: "", dns: "" });
+  // New static lease, new record
+  const [sl, setSl] = useState({ mac: "", ip: "", hostname: "" });
+  const [rec, setRec] = useState({ name: "", ip: "" });
+  // DNS settings
+  const [fw, setFw] = useState<string | null>(null);
+  const [domain, setDomain] = useState<string | null>(null);
+  // Resolv & hosts files, advanced numbers: null while untouched.
+  const [resolv, setResolv] = useState<string | null>(null);
+  const [hosts, setHosts] = useState<string | null>(null);
+  const [maxLeases, setMaxLeases] = useState<string | null>(null);
+  const [cache, setCache] = useState<string | null>(null);
 
-  const saveMut = useMutation({
-    mutationFn: (state: LanState) => putJson<LanState>("/lan", state),
-    onSuccess: (res) => {
-      qc.setQueryData(lanQuery.queryKey, res);
-      setDraft(null);
-      setDirty(false);
-      toast.success(t("savebar.saved"));
-    },
-  });
-
-  const applyMut = useMutation({
-    mutationFn: (state: LanState) => postJson<LanState>("/lan/apply", state),
-    onSuccess: (res) => {
-      qc.setQueryData(lanQuery.queryKey, res);
-      setDraft(null);
-      setDirty(false);
-      toast.success(t("savebar.applied"));
-    },
-  });
-
-  const resetMut = useMutation({
-    mutationFn: () => postJson<LanState>("/lan/reset"),
-    onSuccess: (res) => {
-      qc.setQueryData(lanQuery.queryKey, res);
-      setDraft(null);
-      setDirty(false);
-      toast.success(t("savebar.reset_done"));
-    },
-  });
-
-  const show = (section: Exclude<Tab, "general">) => tab === "general" || tab === section;
+  const dns: DnsSettings = cfg.dns;
+  const saveDns = (patch: Partial<DnsSettings>) => put({ dns: { ...dns, ...patch } });
 
   return (
     <>
       <PageHeader title={t("lan.title")} subtitle={t("lan.subtitle")} />
+      {flow.bar}
+      {flow.available ? null : (
+        <Alert>
+          <Info />
+          <AlertDescription>{t("lan.unavailable")}</AlertDescription>
+        </Alert>
+      )}
+      {flow.available && !flow.canEdit ? (
+        <Alert>
+          <Info />
+          <AlertDescription>{t("lan.read_only")}</AlertDescription>
+        </Alert>
+      ) : null}
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList className="h-auto flex-wrap justify-start">
+          <TabsTrigger value="scopes">{t("lan.tab.scopes")}</TabsTrigger>
+          <TabsTrigger value="static">{t("lan.tab.static")}</TabsTrigger>
+          <TabsTrigger value="dns">{t("lan.tab.dns")}</TabsTrigger>
+          <TabsTrigger value="resolv">{t("lan.tab.resolv")}</TabsTrigger>
+          <TabsTrigger value="advanced">{t("lan.tab.advanced")}</TabsTrigger>
+          <TabsTrigger value="active">{t("lan.tab.active")}</TabsTrigger>
+        </TabsList>
+      </Tabs>
 
-      <QueryState query={query} skeleton={420}>
-        {(serverData) => {
-          const s = draft ?? serverData;
-          const rangeEnd = s.dhcp.start + s.dhcp.limit - 1;
-          const prefix = s.subnet.split(".").slice(0, 3).join(".");
+      {tab === "scopes" && (
+        <Section title={t("lan.scope.title")} desc={t("lan.scope.desc")} flush>
+          {cfg.scopes.length === 0 ? (
+            <Empty>{t("lan.scope.empty")}</Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("lan.scope.interface")}</TableHead>
+                  <TableHead>{t("lan.scope.range")}</TableHead>
+                  <TableHead>{t("lan.col.lease_time")}</TableHead>
+                  <TableHead>{t("lan.scope.router")}</TableHead>
+                  <TableHead className="w-12" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {cfg.scopes.map((s) => (
+                  <TableRow key={s.interface}>
+                    <TableCell className="font-mono">{s.interface}</TableCell>
+                    <TableCell className="font-mono">
+                      {s.start} – {s.end}
+                    </TableCell>
+                    <TableCell>{formatDuration(s.lease_secs, lang)}</TableCell>
+                    <TableCell className="font-mono">{s.router ?? "—"}</TableCell>
+                    <TableCell>{edit ? <Remove label={s.interface} disabled={flow.saving} onClick={() => void put({ scopes: cfg.scopes.filter((x) => x.interface !== s.interface) })} /> : null}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {edit ? (
+            <AddRow
+              busy={flow.saving}
+              ok={Boolean(sc.interface && sc.start && sc.end && Number(sc.minutes) > 0) && !cfg.scopes.some((x) => x.interface === sc.interface)}
+              fields={[
+                { id: "sc-if", label: t("lan.scope.interface"), value: sc.interface, set: (v) => setSc({ ...sc, interface: v }), className: "w-28 font-mono" },
+                { id: "sc-start", label: t("lan.scope.start"), value: sc.start, set: (v) => setSc({ ...sc, start: v }) },
+                { id: "sc-end", label: t("lan.scope.end"), value: sc.end, set: (v) => setSc({ ...sc, end: v }) },
+                { id: "sc-min", label: t("lan.scope.minutes"), value: sc.minutes, set: (v) => setSc({ ...sc, minutes: v }), className: "w-24 font-mono" },
+                { id: "sc-router", label: t("lan.scope.router"), value: sc.router, set: (v) => setSc({ ...sc, router: v }) },
+              ]}
+              onAdd={() => {
+                const s: DhcpScope = {
+                  interface: sc.interface.trim(),
+                  start: sc.start.trim(),
+                  end: sc.end.trim(),
+                  lease_secs: Math.round(Number(sc.minutes) * 60),
+                  ...(sc.router.trim() ? { router: sc.router.trim() } : {}),
+                  dns: words(sc.dns),
+                };
+                void put({ scopes: [...cfg.scopes, s] }).then((ok) => ok && setSc({ ...sc, interface: "", start: "", end: "", router: "" }));
+              }}
+            />
+          ) : null}
+        </Section>
+      )}
 
-          return (
-            <>
-              <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-                <TabsList className="h-auto flex-wrap justify-start">
-                  <TabsTrigger value="general">{t("lan.tab.general")}</TabsTrigger>
-                  <TabsTrigger value="static_leases">{t("lan.tab.static_leases")}</TabsTrigger>
-                  <TabsTrigger value="hostnames">{t("lan.tab.hostnames")}</TabsTrigger>
-                  <TabsTrigger value="active_leases">{t("lan.tab.active_leases")}</TabsTrigger>
-                  <TabsTrigger value="dhcp_server">{t("lan.tab.dhcp_server")}</TabsTrigger>
-                  <TabsTrigger value="resolv">{t("lan.tab.resolv")}</TabsTrigger>
-                  <TabsTrigger value="advanced">{t("lan.tab.advanced")}</TabsTrigger>
-                </TabsList>
-              </Tabs>
+      {tab === "static" && (
+        <Section title={t("lan.static.title")} desc={t("lan.static.desc")} flush>
+          {cfg.static_leases.length === 0 ? (
+            <Empty>{t("lan.static.empty")}</Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("lan.col.mac")}</TableHead>
+                  <TableHead>{t("lan.col.ip_address")}</TableHead>
+                  <TableHead>{t("lan.col.hostname")}</TableHead>
+                  <TableHead className="w-12" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {cfg.static_leases.map((l) => (
+                  <TableRow key={l.mac}>
+                    <TableCell className="font-mono">{l.mac}</TableCell>
+                    <TableCell className="font-mono">{l.ip}</TableCell>
+                    <TableCell>{l.hostname ?? "—"}</TableCell>
+                    <TableCell>{edit ? <Remove label={l.mac} disabled={flow.saving} onClick={() => void put({ static_leases: cfg.static_leases.filter((x) => x.mac !== l.mac) })} /> : null}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {edit ? (
+            <AddRow
+              busy={flow.saving}
+              ok={Boolean(sl.mac && sl.ip) && !cfg.static_leases.some((x) => x.mac === sl.mac.trim().toLowerCase())}
+              fields={[
+                { id: "sl-mac", label: t("lan.col.mac"), value: sl.mac, set: (v) => setSl({ ...sl, mac: v }), className: "w-48 font-mono" },
+                { id: "sl-ip", label: t("lan.col.ip_address"), value: sl.ip, set: (v) => setSl({ ...sl, ip: v }) },
+                { id: "sl-host", label: t("lan.col.hostname"), value: sl.hostname, set: (v) => setSl({ ...sl, hostname: v }), className: "w-40" },
+              ]}
+              onAdd={() =>
+                void put({
+                  static_leases: [...cfg.static_leases, { mac: sl.mac.trim().toLowerCase(), ip: sl.ip.trim(), ...(sl.hostname.trim() ? { hostname: sl.hostname.trim() } : {}) }],
+                }).then((ok) => ok && setSl({ mac: "", ip: "", hostname: "" }))
+              }
+            />
+          ) : null}
+        </Section>
+      )}
 
-              {tab === "general" && (
-                <Section
-                  title={t("lan.server.title")}
-                  desc={t("lan.server.desc", { subnet: s.subnet, backend: s.backend })}
-                >
-                  <FormRow label={t("lan.field.domain_required")} hint={t("lan.field.domain_required_hint")}>
-                    <FormCheckbox
-                      id="lan-domain-required"
-                      checked={s.general.domain_required}
-                      onChange={(v) => updateDraft((p) => ({ ...p, general: { ...p.general, domain_required: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.authoritative")} hint={t("lan.field.authoritative_hint")}>
-                    <FormCheckbox
-                      id="lan-authoritative"
-                      checked={s.general.authoritative}
-                      onChange={(v) => updateDraft((p) => ({ ...p, general: { ...p.general, authoritative: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.local_server")} htmlFor="lan-local-server">
-                    <Input
-                      id="lan-local-server"
-                      value={s.general.local_server}
-                      onChange={(e) => updateDraft((p) => ({ ...p, general: { ...p.general, local_server: e.target.value } }))}
-                      className="w-60 max-w-full font-mono text-[13px]"
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.local_domain")} htmlFor="lan-local-domain" hint={t("lan.field.local_domain_hint")}>
-                    <Input
-                      id="lan-local-domain"
-                      value={s.general.local_domain}
-                      onChange={(e) => updateDraft((p) => ({ ...p, general: { ...p.general, local_domain: e.target.value } }))}
-                      className="w-60 max-w-full font-mono text-[13px]"
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.expand_hosts")}>
-                    <FormCheckbox
-                      id="lan-expand-hosts"
-                      checked={s.general.expand_hosts}
-                      onChange={(v) => updateDraft((p) => ({ ...p, general: { ...p.general, expand_hosts: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.rebind_protection")} hint={t("lan.field.rebind_protection_hint")}>
-                    <FormCheckbox
-                      id="lan-rebind"
-                      checked={s.general.rebind_protection}
-                      onChange={(v) => updateDraft((p) => ({ ...p, general: { ...p.general, rebind_protection: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow
-                    label={t("lan.field.dns_forwardings")}
-                    hint={t("lan.field.dns_forwardings_hint", { iface: s.wan_iface })}
-                  >
-                    <StringListInput
-                      values={s.general.dns_forwardings}
-                      onChange={(v) => updateDraft((p) => ({ ...p, general: { ...p.general, dns_forwardings: v } }))}
-                      label={t("lan.field.dns_forwardings")}
-                      placeholder={t("common.add_ellipsis")}
-                      removeLabel={(item) => t("common.remove_item", { item })}
-                      addLabel={t("common.add")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.field.cache_size")} htmlFor="lan-cache-size">
-                    <Input
-                      id="lan-cache-size"
-                      type="number"
-                      value={s.general.cache_size}
-                      onChange={(e) =>
-                        updateDraft((p) => ({ ...p, general: { ...p.general, cache_size: Number(e.target.value) || 0 } }))
-                      }
-                      className="w-30 max-w-full font-mono text-[13px]"
-                    />
-                  </FormRow>
-                </Section>
-              )}
-
-              {show("static_leases") && (
-                <Section
-                  title={t("lan.static.title")}
-                  desc={t("lan.static.desc")}
-                  flush
-                  actions={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setLeaseEdit(null);
-                        setLeaseOpen(true);
-                      }}
-                    >
-                      <Plus />
-                      {t("common.add")}
-                    </Button>
-                  }
-                >
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-[18%]">{t("lan.col.hostname")}</TableHead>
-                        <TableHead className="w-[22%]">{t("lan.col.mac")}</TableHead>
-                        <TableHead className="w-[14%]">{t("lan.col.ipv4")}</TableHead>
-                        <TableHead className="w-[12%]">{t("lan.col.lease_time")}</TableHead>
-                        <TableHead className="w-[10%]">{t("lan.col.tag")}</TableHead>
-                        <TableHead className="w-[12%]">{t("lan.col.status")}</TableHead>
-                        <TableHead className="w-[12%] text-right">
-                          <span className="sr-only">{t("common.actions")}</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {s.static_leases.map((row) => {
-                        const pending = row.status === "pending";
-                        return (
-                          <TableRow key={row.id} className={pending ? "bg-warning-background/60" : undefined}>
-                            <TableCell>{row.hostname}</TableCell>
-                            <TableCell className="font-mono text-xs text-muted-foreground">{row.mac}</TableCell>
-                            <TableCell className="font-mono text-[13px]">{row.ip}</TableCell>
-                            <TableCell>{row.lease_time}</TableCell>
-                            <TableCell className="text-muted-foreground">{row.tag ?? "–"}</TableCell>
-                            <TableCell>
-                              <StatusBadge health={row.status === "online" ? "ok" : row.status === "pending" ? "warn" : "off"}>
-                                {t(`lan.lease_status.${row.status}`)}
-                              </StatusBadge>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <div className="inline-flex gap-1">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="icon-sm"
-                                  aria-label={t("common.edit")}
-                                  onClick={() => {
-                                    setLeaseEdit(row);
-                                    setLeaseOpen(true);
-                                  }}
-                                >
-                                  <Pencil />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="icon-sm"
-                                  className="border-danger-border text-danger-foreground hover:bg-danger-background"
-                                  aria-label={t("common.delete")}
-                                  onClick={() =>
-                                    updateDraft((p) => ({
-                                      ...p,
-                                      static_leases: p.static_leases.filter((x) => x.id !== row.id),
-                                    }))
-                                  }
-                                >
-                                  <Trash2 />
-                                </Button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </Section>
-              )}
-
-              {(show("hostnames") || show("dhcp_server")) && (
-                <div className={tab === "general" ? "grid grid-cols-[repeat(auto-fit,minmax(min(440px,100%),1fr))] gap-4" : "flex flex-col gap-4"}>
-                  {show("hostnames") && (
-                    <Section
-                      title={t("lan.hostnames.title")}
-                      desc={t("lan.hostnames.desc")}
-                      flush
-                      actions={
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setHostEdit(null);
-                            setHostOpen(true);
-                          }}
-                        >
-                          <Plus />
-                          {t("common.add")}
-                        </Button>
-                      }
-                    >
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="w-[40%]">{t("lan.col.hostname")}</TableHead>
-                            <TableHead className="w-[40%]">{t("lan.col.ip_address")}</TableHead>
-                            <TableHead className="w-[20%] text-right">
-                              <span className="sr-only">{t("common.actions")}</span>
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {s.hostnames.map((row) => (
-                            <TableRow key={row.id}>
-                              <TableCell className="font-mono text-[13px]">{row.hostname}</TableCell>
-                              <TableCell className="font-mono text-[13px]">{row.ip}</TableCell>
-                              <TableCell className="text-right">
-                                <div className="inline-flex gap-1">
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon-sm"
-                                    aria-label={t("common.edit")}
-                                    onClick={() => {
-                                      setHostEdit(row);
-                                      setHostOpen(true);
-                                    }}
-                                  >
-                                    <Pencil />
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon-sm"
-                                    className="border-danger-border text-danger-foreground hover:bg-danger-background"
-                                    aria-label={t("common.delete")}
-                                    onClick={() =>
-                                      updateDraft((p) => ({
-                                        ...p,
-                                        hostnames: p.hostnames.filter((x) => x.id !== row.id),
-                                      }))
-                                    }
-                                  >
-                                    <Trash2 />
-                                  </Button>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </Section>
-                  )}
-
-                  {show("dhcp_server") && (
-                    <Section title={t("lan.dhcp.title")}>
-                      <FormRow label={t("lan.dhcp.enabled")}>
-                        <FormCheckbox
-                          id="lan-dhcp-enabled"
-                          checked={s.dhcp.enabled}
-                          onChange={(v) => updateDraft((p) => ({ ...p, dhcp: { ...p.dhcp, enabled: v } }))}
-                          label={t("common.enable")}
-                        />
-                      </FormRow>
-                      <FormRow
-                        label={t("lan.dhcp.start")}
-                        htmlFor="lan-dhcp-start"
-                        hint={t("lan.dhcp.start_hint", { ip: `${prefix}.${s.dhcp.start}` })}
-                      >
-                        <Input
-                          id="lan-dhcp-start"
-                          type="number"
-                          value={s.dhcp.start}
-                          onChange={(e) =>
-                            updateDraft((p) => ({ ...p, dhcp: { ...p.dhcp, start: Number(e.target.value) || 0 } }))
-                          }
-                          className="w-30 max-w-full font-mono text-[13px]"
-                        />
-                      </FormRow>
-                      <FormRow
-                        label={t("lan.dhcp.limit")}
-                        htmlFor="lan-dhcp-limit"
-                        hint={t("lan.dhcp.limit_hint", { limit: s.dhcp.limit, end: `${prefix}.${rangeEnd}` })}
-                      >
-                        <Input
-                          id="lan-dhcp-limit"
-                          type="number"
-                          value={s.dhcp.limit}
-                          onChange={(e) =>
-                            updateDraft((p) => ({ ...p, dhcp: { ...p.dhcp, limit: Number(e.target.value) || 0 } }))
-                          }
-                          className="w-30 max-w-full font-mono text-[13px]"
-                        />
-                      </FormRow>
-                      <FormRow label={t("lan.dhcp.lease_time")} htmlFor="lan-dhcp-lease">
-                        <Select
-                          value={s.dhcp.lease_time}
-                          onValueChange={(v) => updateDraft((p) => ({ ...p, dhcp: { ...p.dhcp, lease_time: v } }))}
-                        >
-                          <SelectTrigger id="lan-dhcp-lease" className="w-40">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="1h">1h</SelectItem>
-                            <SelectItem value="12h">12h</SelectItem>
-                            <SelectItem value="24h">24h</SelectItem>
-                            <SelectItem value="7d">7d</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </FormRow>
-                      <FormRow label={t("lan.dhcp.options")} hint={t("lan.dhcp.options_hint")}>
-                        <StringListInput
-                          values={s.dhcp.options}
-                          onChange={(v) => updateDraft((p) => ({ ...p, dhcp: { ...p.dhcp, options: v } }))}
-                          label={t("lan.dhcp.options")}
-                          placeholder={t("common.add_ellipsis")}
-                          removeLabel={(item) => t("common.remove_item", { item })}
-                          addLabel={t("common.add")}
-                        />
-                      </FormRow>
-                    </Section>
-                  )}
-                </div>
-              )}
-
-              {show("active_leases") && (
-                <Section title={t("lan.active.title")} desc={s.lan_iface} flush>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-[24%]">{t("lan.col.hostname")}</TableHead>
-                        <TableHead className="w-[18%]">{t("lan.col.ipv4")}</TableHead>
-                        <TableHead className="w-[26%]">{t("lan.col.mac")}</TableHead>
-                        <TableHead className="w-[16%]">{t("lan.col.expires_in")}</TableHead>
-                        <TableHead className="w-[16%] text-right">
-                          <span className="sr-only">{t("common.actions")}</span>
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {s.active_leases.map((lease) => (
-                        <TableRow key={lease.mac}>
-                          <TableCell>{lease.hostname ?? <span className="text-muted-foreground">?</span>}</TableCell>
-                          <TableCell className="font-mono text-[13px]">{lease.ip}</TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">{lease.mac}</TableCell>
-                          <TableCell>
-                            {lease.is_static
-                              ? t("lan.active.fixed")
-                              : lease.expires_s !== null
-                                ? formatDuration(lease.expires_s, lang, false)
-                                : "—"}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {lease.is_static ? (
-                              <Badge variant="outline">static</Badge>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  updateDraft((p) => ({
-                                    ...p,
-                                    static_leases: [
-                                      ...p.static_leases,
-                                      {
-                                        id: `sl-${Date.now()}`,
-                                        hostname: lease.hostname ?? "host",
-                                        mac: lease.mac,
-                                        ip: lease.ip,
-                                        lease_time: p.dhcp.lease_time,
-                                        tag: null,
-                                        status: "pending",
-                                      },
-                                    ],
-                                    active_leases: p.active_leases.map((a) =>
-                                      a.mac === lease.mac ? { ...a, is_static: true } : a,
-                                    ),
-                                  }));
-                                  toast.success(t("lan.active.fixed_added", { ip: lease.ip }));
-                                }}
-                              >
-                                <Plus />
-                                {t("lan.active.fix_ip")}
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Section>
-              )}
-
-              {tab === "resolv" && (
-                <Section title={t("lan.tab.resolv")} desc={t("lan.resolv.desc")}>
-                  <FormRow label={t("lan.resolv.ignore")} hint={t("lan.resolv.ignore_hint")}>
-                    <FormCheckbox
-                      id="lan-ignore-resolv"
-                      checked={s.resolv.ignore_resolv}
-                      onChange={(v) => updateDraft((p) => ({ ...p, resolv: { ...p.resolv, ignore_resolv: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.resolv.file")} htmlFor="lan-resolv-file">
-                    <Input
-                      id="lan-resolv-file"
-                      value={s.resolv.resolv_file}
-                      onChange={(e) => updateDraft((p) => ({ ...p, resolv: { ...p.resolv, resolv_file: e.target.value } }))}
-                      className="font-mono text-[13px]"
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.resolv.hosts_files")}>
-                    <StringListInput
-                      values={s.resolv.hosts_files}
-                      onChange={(v) => updateDraft((p) => ({ ...p, resolv: { ...p.resolv, hosts_files: v } }))}
-                      label={t("lan.resolv.hosts_files")}
-                      placeholder="/etc/hosts.custom"
-                      removeLabel={(item) => t("common.remove_item", { item })}
-                      addLabel={t("common.add")}
-                    />
-                  </FormRow>
-                </Section>
-              )}
-
-              {tab === "advanced" && (
-                <Section title={t("lan.tab.advanced")} desc={t("lan.advanced.desc")}>
-                  <FormRow label={t("lan.advanced.log_queries")}>
-                    <FormCheckbox
-                      id="lan-log-queries"
-                      checked={s.advanced.log_queries}
-                      onChange={(v) => updateDraft((p) => ({ ...p, advanced: { ...p.advanced, log_queries: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.advanced.sequential_ip")}>
-                    <FormCheckbox
-                      id="lan-seq-ip"
-                      checked={s.advanced.sequential_ip}
-                      onChange={(v) => updateDraft((p) => ({ ...p, advanced: { ...p.advanced, sequential_ip: v } }))}
-                      label={t("common.enable")}
-                    />
-                  </FormRow>
-                  <FormRow label={t("lan.advanced.max_leases")} htmlFor="lan-max-leases">
-                    <Input
-                      id="lan-max-leases"
-                      type="number"
-                      value={s.advanced.max_leases}
-                      onChange={(e) =>
-                        updateDraft((p) => ({
-                          ...p,
-                          advanced: { ...p.advanced, max_leases: Number(e.target.value) || 0 },
-                        }))
-                      }
-                      className="w-30 max-w-full font-mono text-[13px]"
-                    />
-                  </FormRow>
-                </Section>
-              )}
-
-              <Alert variant="warning">
-                <AlertTriangle />
-                <AlertTitle>{t("lan.apply_warning_title")}</AlertTitle>
-                <AlertDescription>{t("lan.apply_warning_desc")}</AlertDescription>
-              </Alert>
-
-              <Savebar
-                unapplied={s.unapplied}
-                dirty={dirty}
-                saving={saveMut.isPending}
-                applying={applyMut.isPending}
-                onReset={() => resetMut.mutate()}
-                onSave={() => saveMut.mutate(s)}
-                onSaveAndApply={() => applyMut.mutate(s)}
+      {tab === "dns" && (
+        <div className="flex flex-col gap-4">
+          <Section title={t("lan.records.title")} desc={t("lan.records.desc")} flush>
+            {cfg.records.length === 0 ? (
+              <Empty>{t("lan.records.empty")}</Empty>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t("lan.records.name")}</TableHead>
+                    <TableHead>{t("lan.col.ip_address")}</TableHead>
+                    <TableHead className="w-12" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {cfg.records.map((r) => (
+                    <TableRow key={r.name}>
+                      <TableCell className="font-mono">{r.name}</TableCell>
+                      <TableCell className="font-mono">{r.ip}</TableCell>
+                      <TableCell>{edit ? <Remove label={r.name} disabled={flow.saving} onClick={() => void put({ records: cfg.records.filter((x) => x.name !== r.name) })} /> : null}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            {edit ? (
+              <AddRow
+                busy={flow.saving}
+                ok={Boolean(rec.name && rec.ip) && !cfg.records.some((x) => x.name === rec.name.trim())}
+                fields={[
+                  { id: "rec-name", label: t("lan.records.name"), value: rec.name, set: (v) => setRec({ ...rec, name: v }), className: "w-56 font-mono" },
+                  { id: "rec-ip", label: t("lan.col.ip_address"), value: rec.ip, set: (v) => setRec({ ...rec, ip: v }) },
+                ]}
+                onAdd={() => void put({ records: [...cfg.records, { name: rec.name.trim(), ip: rec.ip.trim() }] }).then((ok) => ok && setRec({ name: "", ip: "" }))}
               />
+            ) : null}
+          </Section>
+          <Section title={t("lan.dns.title")} desc={t("lan.dns.desc")}>
+            <FormRow label={t("lan.dns.forwarders")} htmlFor="dns-fw" hint={t("lan.dns.forwarders_hint")}>
+              <Input id="dns-fw" className="font-mono" disabled={!edit} value={fw ?? dns.forwarders.join(", ")} onChange={(e) => setFw(e.target.value)} />
+            </FormRow>
+            <FormRow label={t("lan.dns.domain")} htmlFor="dns-domain" hint={t("lan.dns.domain_hint")}>
+              <Input id="dns-domain" className="font-mono" disabled={!edit} value={domain ?? dns.domain ?? ""} onChange={(e) => setDomain(e.target.value)} />
+            </FormRow>
+            <FormRow label={t("lan.dns.domain_needed")} hint={t("lan.dns.domain_needed_hint")}>
+              <FormCheckbox id="dns-needed" label={t("lan.dns.domain_needed")} checked={dns.domain_needed} disabled={!edit} onChange={(v) => void saveDns({ domain_needed: v })} />
+            </FormRow>
+            <FormRow label={t("lan.dns.rebind")} hint={t("lan.dns.rebind_hint")}>
+              <FormCheckbox id="dns-rebind" label={t("lan.dns.rebind")} checked={dns.rebind_protection} disabled={!edit} onChange={(v) => void saveDns({ rebind_protection: v })} />
+            </FormRow>
+            {edit ? (
+              <div className="py-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={flow.saving || (fw === null && domain === null)}
+                  onClick={() => {
+                    const d = (domain ?? dns.domain ?? "").trim();
+                    const next: DnsSettings = { ...dns, forwarders: words(fw ?? dns.forwarders.join(" ")) };
+                    if (d) next.domain = d;
+                    else delete next.domain;
+                    void put({ dns: next }).then((ok) => {
+                      if (!ok) return;
+                      setFw(null);
+                      setDomain(null);
+                    });
+                  }}
+                >
+                  {t("savebar.save")}
+                </Button>
+              </div>
+            ) : null}
+          </Section>
+        </div>
+      )}
 
-              <StaticLeaseDialog
-                open={leaseOpen}
-                onOpenChange={setLeaseOpen}
-                initial={leaseEdit}
-                onSave={(item) => {
-                  updateDraft((p) => {
-                    const exists = p.static_leases.some((x) => x.id === item.id);
-                    return {
-                      ...p,
-                      static_leases: exists
-                        ? p.static_leases.map((x) => (x.id === item.id ? item : x))
-                        : [...p.static_leases, item],
-                    };
+      {tab === "resolv" && (
+        <Section title={t("lan.resolv.title")} desc={t("lan.resolv.desc")}>
+          <FormRow label={t("lan.resolv.file")} htmlFor="resolv-file" hint={t("lan.resolv.file_hint")}>
+            <Input id="resolv-file" className="font-mono" disabled={!edit} value={resolv ?? dns.resolv_file ?? ""} onChange={(e) => setResolv(e.target.value)} />
+          </FormRow>
+          <FormRow label={t("lan.resolv.hosts")} htmlFor="hosts-files" hint={t("lan.resolv.hosts_hint")}>
+            <Input id="hosts-files" className="font-mono" disabled={!edit} value={hosts ?? (dns.hosts_files ?? []).join(", ")} onChange={(e) => setHosts(e.target.value)} />
+          </FormRow>
+          {edit ? (
+            <div className="py-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={flow.saving || (resolv === null && hosts === null)}
+                onClick={() => {
+                  const next: DnsSettings = { ...dns };
+                  const file = (resolv ?? dns.resolv_file ?? "").trim();
+                  if (file) next.resolv_file = file;
+                  else delete next.resolv_file;
+                  const list = words(hosts ?? (dns.hosts_files ?? []).join(" "));
+                  if (list.length > 0) next.hosts_files = list;
+                  else delete next.hosts_files;
+                  void put({ dns: next }).then((ok) => {
+                    if (!ok) return;
+                    setResolv(null);
+                    setHosts(null);
                   });
                 }}
-              />
+              >
+                {t("savebar.save")}
+              </Button>
+            </div>
+          ) : null}
+        </Section>
+      )}
 
-              <HostnameDialog
-                open={hostOpen}
-                onOpenChange={setHostOpen}
-                initial={hostEdit}
-                onSave={(item) => {
-                  updateDraft((p) => {
-                    const exists = p.hostnames.some((x) => x.id === item.id);
-                    return {
-                      ...p,
-                      hostnames: exists
-                        ? p.hostnames.map((x) => (x.id === item.id ? item : x))
-                        : [...p.hostnames, item],
-                    };
+      {tab === "advanced" && (
+        <Section title={t("lan.advanced.title")} desc={t("lan.advanced.desc")}>
+          <FormRow label={t("lan.advanced.log_queries")} hint={t("lan.advanced.log_queries_hint")}>
+            <FormCheckbox id="adv-log" label={t("lan.advanced.log_queries")} checked={dns.log_queries ?? false} disabled={!edit} onChange={(v) => void saveDns({ log_queries: v })} />
+          </FormRow>
+          <FormRow label={t("lan.advanced.sequential_ip")} hint={t("lan.advanced.sequential_ip_hint")}>
+            <FormCheckbox id="adv-seq" label={t("lan.advanced.sequential_ip")} checked={dns.sequential_ip ?? false} disabled={!edit} onChange={(v) => void saveDns({ sequential_ip: v })} />
+          </FormRow>
+          <FormRow label={t("lan.advanced.max_leases")} htmlFor="adv-max" hint={t("lan.advanced.max_leases_hint")}>
+            <Input id="adv-max" inputMode="numeric" className="w-32 font-mono" disabled={!edit} value={maxLeases ?? String(dns.max_leases ?? "")} onChange={(e) => setMaxLeases(e.target.value)} />
+          </FormRow>
+          <FormRow label={t("lan.advanced.cache_size")} htmlFor="adv-cache" hint={t("lan.advanced.cache_size_hint")}>
+            <Input id="adv-cache" inputMode="numeric" className="w-32 font-mono" disabled={!edit} value={cache ?? String(dns.cache_size ?? "")} onChange={(e) => setCache(e.target.value)} />
+          </FormRow>
+          {edit ? (
+            <div className="py-3">
+              <Button
+                type="button"
+                size="sm"
+                disabled={flow.saving || (maxLeases === null && cache === null)}
+                onClick={() => {
+                  const next: DnsSettings = { ...dns };
+                  const max = (maxLeases ?? String(dns.max_leases ?? "")).trim();
+                  if (max) next.max_leases = Number(max);
+                  else delete next.max_leases;
+                  const size = (cache ?? String(dns.cache_size ?? "")).trim();
+                  if (size) next.cache_size = Number(size);
+                  else delete next.cache_size;
+                  void put({ dns: next }).then((ok) => {
+                    if (!ok) return;
+                    setMaxLeases(null);
+                    setCache(null);
                   });
                 }}
-              />
-            </>
-          );
-        }}
-      </QueryState>
+              >
+                {t("savebar.save")}
+              </Button>
+            </div>
+          ) : null}
+        </Section>
+      )}
+
+      {tab === "active" && (
+        <Section title={t("lan.active.title")} desc={t("lan.active.desc")} flush>
+          <QueryState query={leases} skeleton={160}>
+            {(list) =>
+              list.length === 0 ? (
+                <Empty>{t("lan.active.empty")}</Empty>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("lan.col.hostname")}</TableHead>
+                      <TableHead>{t("lan.col.mac")}</TableHead>
+                      <TableHead>{t("lan.col.ip_address")}</TableHead>
+                      <TableHead>{t("lan.col.expires_in")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {list.map((l) => (
+                      <TableRow key={l.mac}>
+                        <TableCell>{l.hostname ?? "—"}</TableCell>
+                        <TableCell className="font-mono">{l.mac}</TableCell>
+                        <TableCell className="font-mono">{l.ip}</TableCell>
+                        <TableCell>{l.expires === 0 ? t("lan.active.never") : formatDuration(Math.max(0, l.expires - Date.now() / 1000), lang, true)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )
+            }
+          </QueryState>
+        </Section>
+      )}
     </>
-  );
-}
-
-function StaticLeaseDialog(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initial: StaticLease | null;
-  onSave: (item: StaticLease) => void;
-}) {
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      {props.open ? (
-        <StaticLeaseDialogBody
-          key={props.initial?.id ?? "new"}
-          onOpenChange={props.onOpenChange}
-          initial={props.initial}
-          onSave={props.onSave}
-        />
-      ) : null}
-    </Dialog>
-  );
-}
-
-function StaticLeaseDialogBody(props: {
-  onOpenChange: (open: boolean) => void;
-  initial: StaticLease | null;
-  onSave: (item: StaticLease) => void;
-}) {
-  const { t } = useI18n();
-  const [hostname, setHostname] = useState(props.initial?.hostname ?? "");
-  const [mac, setMac] = useState(props.initial?.mac ?? "");
-  const [ip, setIp] = useState(props.initial?.ip ?? "");
-  const [leaseTime, setLeaseTime] = useState(props.initial?.lease_time ?? "infinite");
-
-  return (
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{props.initial ? t("lan.static.edit_title") : t("lan.static.add_title")}</DialogTitle>
-      </DialogHeader>
-      <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.hostname")}
-          <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="nas" />
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.mac")}
-          <Input value={mac} onChange={(e) => setMac(e.target.value)} placeholder="00:11:32:ab:cd:ef" className="font-mono" />
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.ipv4")}
-          <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="10.0.0.20" className="font-mono" />
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.lease_time")}
-          <Input value={leaseTime} onChange={(e) => setLeaseTime(e.target.value)} placeholder="infinite" />
-        </label>
-      </div>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
-          {t("common.cancel")}
-        </Button>
-        <Button
-          type="button"
-          disabled={!hostname.trim() || !mac.trim() || !ip.trim()}
-          onClick={() => {
-            props.onSave({
-              id: props.initial?.id ?? `sl-${Date.now()}`,
-              hostname: hostname.trim(),
-              mac: mac.trim(),
-              ip: ip.trim(),
-              lease_time: leaseTime.trim() || "infinite",
-              tag: props.initial?.tag ?? null,
-              status: "pending",
-            });
-            props.onOpenChange(false);
-          }}
-        >
-          {t("savebar.save")}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
-  );
-}
-
-function HostnameDialog(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initial: HostnameRecord | null;
-  onSave: (item: HostnameRecord) => void;
-}) {
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      {props.open ? (
-        <HostnameDialogBody
-          key={props.initial?.id ?? "new"}
-          onOpenChange={props.onOpenChange}
-          initial={props.initial}
-          onSave={props.onSave}
-        />
-      ) : null}
-    </Dialog>
-  );
-}
-
-function HostnameDialogBody(props: {
-  onOpenChange: (open: boolean) => void;
-  initial: HostnameRecord | null;
-  onSave: (item: HostnameRecord) => void;
-}) {
-  const { t } = useI18n();
-  const [hostname, setHostname] = useState(props.initial?.hostname ?? "");
-  const [ip, setIp] = useState(props.initial?.ip ?? "");
-
-  return (
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{props.initial ? t("lan.hostnames.edit_title") : t("lan.hostnames.add_title")}</DialogTitle>
-      </DialogHeader>
-      <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.hostname")}
-          <Input value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="pi.lan" className="font-mono" />
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          {t("lan.col.ip_address")}
-          <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="10.0.0.1" className="font-mono" />
-        </label>
-      </div>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
-          {t("common.cancel")}
-        </Button>
-        <Button
-          type="button"
-          disabled={!hostname.trim() || !ip.trim()}
-          onClick={() => {
-            props.onSave({
-              id: props.initial?.id ?? `hn-${Date.now()}`,
-              hostname: hostname.trim(),
-              ip: ip.trim(),
-            });
-            props.onOpenChange(false);
-          }}
-        >
-          {t("savebar.save")}
-        </Button>
-      </DialogFooter>
-    </DialogContent>
   );
 }

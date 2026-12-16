@@ -1,3 +1,7 @@
+import { callPlugin, getPlugins, resetFakePlugins } from "./fake-plugins.ts";
+import { applyWan, configureFakeWan, confirmWan, discardWan, getWanStatus, getWanView, planWan, rollbackWan, saveWan } from "./fake-wan.ts";
+import { applyWifi, configureFakeWifi, confirmWifi, discardWifi, getWifiRadios, getWifiView, planWifi, rollbackWifi, saveWifi } from "./fake-wifi.ts";
+import { applyDhcp, configureFakeDhcp, confirmDhcp, discardDhcp, getDhcpLeases, getDhcpView, planDhcp, rollbackDhcp, saveDhcp } from "./fake-dhcp.ts";
 import type { ApplyHandle, UsersView } from "../src/api/types.ts";
 // Dev-only stand-in for lanfold-web's /api/v1 until the Rust server exists.
 // Registered with `apply: "serve"`, so `vite build` never includes it.
@@ -13,11 +17,6 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
-import {
-  getLan,
-  resetLan,
-  saveLan,
-} from "./fake-network.ts";
 import {
   applyFirewall,
   configureFakeFirewall,
@@ -45,16 +44,9 @@ import {
   getBandwidth,
   getDevices,
   getRoutes,
-  getWan,
-  getWifi,
-  rescanWifi,
   resetDevices,
-  resetWan,
-  resetWifi,
   saveDevices,
   saveRoutes,
-  saveWan,
-  saveWifi,
 } from "./fake-m4.ts";
 import {
   getDiagnostics,
@@ -96,17 +88,11 @@ import {
 } from "./fake-m4-system.ts";
 import {
   addFleetMachine,
-  addPluginSource,
   fleetAction,
   getAudit,
   getFleet,
-  getPlugins,
-  installPlugin,
   putAuditSettings,
   rollbackAuditSnapshot,
-  togglePlugin,
-  uninstallPlugin,
-  updateAllPlugins,
 } from "./fake-m5.ts";
 import {
   handleSession,
@@ -351,8 +337,24 @@ export function fakeApi(): Plugin {
           resetFakeUsers();
           return sendJson(res, 200, { ok: true });
         }
+        if (path === "/plugins/dev" && method === "POST") {
+          resetFakePlugins();
+          return sendJson(res, 200, { ok: true });
+        }
+        if (path === "/wan/dev" && method === "POST") {
+          configureFakeWan(((await readJson(req).catch(() => null)) as Parameters<typeof configureFakeWan>[0] | null) ?? {});
+          return sendJson(res, 200, { ok: true });
+        }
+        if (path === "/wifi/dev" && method === "POST") {
+          configureFakeWifi(((await readJson(req).catch(() => null)) as Parameters<typeof configureFakeWifi>[0] | null) ?? {});
+          return sendJson(res, 200, { ok: true });
+        }
+        if (path === "/dhcp/dev" && method === "POST") {
+          configureFakeDhcp(((await readJson(req).catch(() => null)) as Parameters<typeof configureFakeDhcp>[0] | null) ?? {});
+          return sendJson(res, 200, { ok: true });
+        }
         if (path === "/network/dev" && method === "POST") {
-          const body = (await readJson(req).catch(() => null)) as { windowS?: number; reset?: boolean } | null;
+          const body = (await readJson(req).catch(() => null)) as Parameters<typeof configureFakeAddressing>[0] | null;
           configureFakeAddressing(body ?? {});
           return sendJson(res, 200, { ok: true });
         }
@@ -379,17 +381,6 @@ export function fakeApi(): Plugin {
             const r = signalProcess(Number(m[1]), typeof body?.signal === "string" ? body.signal : "");
             return sendJson(res, r.status, r.body);
           }
-          if (path === "/lan" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLan>[0] | null;
-            return body ? sendJson(res, 200, saveLan(body, false)) : notFound();
-          }
-          if (path === "/lan/apply" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveLan>[0] | null;
-            return sendJson(res, 200, saveLan(body ?? getLan(), true));
-          }
-          if (path === "/lan/reset" && method === "POST") {
-            return sendJson(res, 200, resetLan());
-          }
           const reply = (r: { ok: true } | ApplyHandle | FakeError) =>
             "status" in r ? sendJson(res, r.status, r.body) : sendJson(res, 200, r);
           if (path === "/firewall/config" && method === "PUT") {
@@ -401,6 +392,14 @@ export function fakeApi(): Plugin {
             const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
             const id = typeof body?.id === "string" ? body.id : "";
             return reply(path === "/firewall/confirm" ? confirmFirewall(id) : rollbackFirewall(id));
+          }
+          if (path === "/dhcp/config" && method === "PUT") return reply(saveDhcp(await readJson(req).catch(() => null)));
+          if (path === "/dhcp/apply" && method === "POST") return reply(applyDhcp());
+          if (path === "/dhcp/discard" && method === "POST") return reply(discardDhcp());
+          if ((path === "/dhcp/confirm" || path === "/dhcp/rollback") && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
+            const id = typeof body?.id === "string" ? body.id : "";
+            return reply(path === "/dhcp/confirm" ? confirmDhcp(id) : rollbackDhcp(id));
           }
           if (path === "/network/config" && method === "PUT") {
             return reply(saveNetwork(await readJson(req).catch(() => null)));
@@ -430,30 +429,21 @@ export function fakeApi(): Plugin {
           if (path === "/devices/reset" && method === "POST") {
             return sendJson(res, 200, resetDevices());
           }
-          if (path === "/wan" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWan>[0] | null;
-            return body ? sendJson(res, 200, saveWan(body, false)) : notFound();
+          if (path === "/wan/config" && method === "PUT") return reply(saveWan(await readJson(req).catch(() => null)));
+          if (path === "/wan/apply" && method === "POST") return reply(applyWan());
+          if (path === "/wan/discard" && method === "POST") return reply(discardWan());
+          if ((path === "/wan/confirm" || path === "/wan/rollback") && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
+            const id = typeof body?.id === "string" ? body.id : "";
+            return reply(path === "/wan/confirm" ? confirmWan(id) : rollbackWan(id));
           }
-          if (path === "/wan/apply" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWan>[0] | null;
-            return sendJson(res, 200, saveWan(body ?? getWan(), true));
-          }
-          if (path === "/wan/reset" && method === "POST") {
-            return sendJson(res, 200, resetWan());
-          }
-          if (path === "/wifi" && method === "PUT") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWifi>[0] | null;
-            return body ? sendJson(res, 200, saveWifi(body, false)) : notFound();
-          }
-          if (path === "/wifi/apply" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveWifi>[0] | null;
-            return sendJson(res, 200, saveWifi(body ?? getWifi(), true));
-          }
-          if (path === "/wifi/reset" && method === "POST") {
-            return sendJson(res, 200, resetWifi());
-          }
-          if (path === "/wifi/scan" && method === "POST") {
-            return sendJson(res, 200, rescanWifi());
+          if (path === "/wifi/config" && method === "PUT") return reply(saveWifi(await readJson(req).catch(() => null)));
+          if (path === "/wifi/apply" && method === "POST") return reply(applyWifi());
+          if (path === "/wifi/discard" && method === "POST") return reply(discardWifi());
+          if ((path === "/wifi/confirm" || path === "/wifi/rollback") && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { id?: unknown } | null;
+            const id = typeof body?.id === "string" ? body.id : "";
+            return reply(path === "/wifi/confirm" ? confirmWifi(id) : rollbackWifi(id));
           }
           if (path === "/guest" && method === "PUT") {
             const body = (await readJson(req).catch(() => null)) as Parameters<typeof saveGuest>[0] | null;
@@ -573,24 +563,14 @@ export function fakeApi(): Plugin {
           if (um && method === "PUT") return usersReply(changeUser(decodeURIComponent(um[1] ?? ""), await readJson(req).catch(() => null)));
           if (um && method === "DELETE") return usersReply(removeUser(decodeURIComponent(um[1] ?? "")));
           if (path === "/session/password" && method === "PUT") return usersReply(changeOwnPassword(await readJson(req).catch(() => null)));
-          if (path === "/plugins/toggle" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as { id?: string; enabled?: boolean } | null;
-            return body?.id ? sendJson(res, 200, togglePlugin(body.id, Boolean(body.enabled))) : notFound();
-          }
-          if (path === "/plugins/install" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as { id?: string } | null;
-            return body?.id ? sendJson(res, 200, installPlugin(body.id)) : notFound();
-          }
-          if (path === "/plugins/uninstall" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as { id?: string } | null;
-            return body?.id ? sendJson(res, 200, uninstallPlugin(body.id)) : notFound();
-          }
-          if (path === "/plugins/update-all" && method === "POST") {
-            return sendJson(res, 200, updateAllPlugins());
-          }
-          if (path === "/plugins/sources" && method === "POST") {
-            const body = (await readJson(req).catch(() => null)) as { url?: string } | null;
-            return body?.url ? sendJson(res, 200, addPluginSource(body.url)) : notFound();
+          const pc = /^\/plugins\/([^/]+)\/call$/.exec(path);
+          if (pc && method === "POST") {
+            const body = (await readJson(req).catch(() => null)) as { method?: string; params?: unknown } | null;
+            try {
+              return sendJson(res, 200, callPlugin(decodeURIComponent(pc[1] ?? ""), body?.method ?? "", body?.params));
+            } catch (e) {
+              return sendJson(res, 502, { code: "plugin_error", message_key: "error.plugin_error", detail: String(e) });
+            }
           }
           if (path === "/audit/settings" && method === "PUT") {
             const body = (await readJson(req).catch(() => null)) as Parameters<typeof putAuditSettings>[0] | null;
@@ -618,7 +598,9 @@ export function fakeApi(): Plugin {
           "/interfaces": interfaces,
           "/logs": () => logs(url),
           "/processes": processes,
-          "/lan": getLan,
+          "/dhcp/config": getDhcpView,
+          "/dhcp/plan": planDhcp,
+          "/dhcp/leases": getDhcpLeases,
           "/firewall/config": getFirewallView,
           "/firewall/plan": planFirewall,
           "/network/config": getNetworkView,
@@ -626,8 +608,12 @@ export function fakeApi(): Plugin {
           "/bandwidth": () => getBandwidth(url.searchParams.get("range") ?? "today", url.searchParams.get("wan") ?? "all"),
           "/routes": getRoutes,
           "/devices": getDevices,
-          "/wan": getWan,
-          "/wifi": getWifi,
+          "/wan/config": getWanView,
+          "/wan/plan": planWan,
+          "/wan/status": getWanStatus,
+          "/wifi/config": getWifiView,
+          "/wifi/plan": planWifi,
+          "/wifi/radios": getWifiRadios,
           "/guest": getGuest,
           "/ipv6": getIpv6,
           "/sqm": getSqm,

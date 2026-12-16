@@ -519,8 +519,10 @@ dependencies = [
  "lanfold-backend-nm",
  "lanfold-backend-pkg",
  "lanfold-backend-systemd",
+ "lanfold-backend-wan",
  "lanfold-core",
  "lanfold-platform",
+ "lanfold-plugin-host",
  "lanfold-proto",
  "serde",
  "serde_json",
@@ -530,10 +532,22 @@ dependencies = [
 [[package]]
 name = "lanfold-backend-dnsmasq"
 version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-proto",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "lanfold-backend-hostapd"
 version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-proto",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "lanfold-backend-ifupdown"
@@ -566,6 +580,13 @@ dependencies = [
 [[package]]
 name = "lanfold-backend-nm"
 version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-proto",
+ "serde_json",
+ "tokio",
+ "zbus",
+]
 
 [[package]]
 name = "lanfold-backend-pkg"
@@ -574,6 +595,16 @@ version = "0.0.1"
 [[package]]
 name = "lanfold-backend-systemd"
 version = "0.0.1"
+
+[[package]]
+name = "lanfold-backend-wan"
+version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-proto",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "lanfold-cli"
@@ -609,10 +640,22 @@ dependencies = [
 [[package]]
 name = "lanfold-plugin-host"
 version = "0.0.1"
+dependencies = [
+ "lanfold-core",
+ "lanfold-plugin-sdk",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "lanfold-plugin-sdk"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+]
 
 [[package]]
 name = "lanfold-proto"

@@ -142,22 +142,54 @@ pub fn router(state: AppState) -> Router {
         .route("/stream/metrics", get(stream_metrics))
         .route(
             "/firewall/config",
-            get(changes_get::<false>).put(changes_save::<false>),
+            get(changes_get::<FIREWALL>).put(changes_save::<FIREWALL>),
         )
-        .route("/firewall/plan", get(changes_plan::<false>))
-        .route("/firewall/apply", post(changes_apply::<false>))
-        .route("/firewall/confirm", post(changes_confirm::<false>))
-        .route("/firewall/rollback", post(changes_rollback::<false>))
-        .route("/firewall/discard", post(changes_discard::<false>))
+        .route("/firewall/plan", get(changes_plan::<FIREWALL>))
+        .route("/firewall/apply", post(changes_apply::<FIREWALL>))
+        .route("/firewall/confirm", post(changes_confirm::<FIREWALL>))
+        .route("/firewall/rollback", post(changes_rollback::<FIREWALL>))
+        .route("/firewall/discard", post(changes_discard::<FIREWALL>))
         .route(
             "/network/config",
-            get(changes_get::<true>).put(changes_save::<true>),
+            get(changes_get::<NETWORK>).put(changes_save::<NETWORK>),
         )
-        .route("/network/plan", get(changes_plan::<true>))
-        .route("/network/apply", post(changes_apply::<true>))
-        .route("/network/confirm", post(changes_confirm::<true>))
-        .route("/network/rollback", post(changes_rollback::<true>))
-        .route("/network/discard", post(changes_discard::<true>))
+        .route("/network/plan", get(changes_plan::<NETWORK>))
+        .route("/network/apply", post(changes_apply::<NETWORK>))
+        .route("/network/confirm", post(changes_confirm::<NETWORK>))
+        .route("/network/rollback", post(changes_rollback::<NETWORK>))
+        .route("/network/discard", post(changes_discard::<NETWORK>))
+        .route(
+            "/dhcp/config",
+            get(changes_get::<DHCP>).put(changes_save::<DHCP>),
+        )
+        .route("/dhcp/plan", get(changes_plan::<DHCP>))
+        .route("/dhcp/apply", post(changes_apply::<DHCP>))
+        .route("/dhcp/confirm", post(changes_confirm::<DHCP>))
+        .route("/dhcp/rollback", post(changes_rollback::<DHCP>))
+        .route("/dhcp/discard", post(changes_discard::<DHCP>))
+        .route("/dhcp/leases", get(|s| proxy(s, method::DHCP_LEASES)))
+        .route(
+            "/wifi/config",
+            get(changes_get::<WIFI>).put(changes_save::<WIFI>),
+        )
+        .route("/wifi/plan", get(changes_plan::<WIFI>))
+        .route("/wifi/apply", post(changes_apply::<WIFI>))
+        .route("/wifi/confirm", post(changes_confirm::<WIFI>))
+        .route("/wifi/rollback", post(changes_rollback::<WIFI>))
+        .route("/wifi/discard", post(changes_discard::<WIFI>))
+        .route(
+            "/wan/config",
+            get(changes_get::<WAN>).put(changes_save::<WAN>),
+        )
+        .route("/wan/plan", get(changes_plan::<WAN>))
+        .route("/wan/apply", post(changes_apply::<WAN>))
+        .route("/wan/confirm", post(changes_confirm::<WAN>))
+        .route("/wan/rollback", post(changes_rollback::<WAN>))
+        .route("/wan/discard", post(changes_discard::<WAN>))
+        .route("/wan/status", get(|s| proxy(s, method::WAN_STATUS)))
+        .route("/plugins", get(|s| proxy(s, method::PLUGINS)))
+        .route("/plugins/{id}/call", post(plugin_call))
+        .route("/wifi/radios", get(|s| proxy(s, method::WIFI_RADIOS)))
         .route("/users", get(users_api::list).post(users_api::create))
         .route(
             "/users/{name}",
@@ -407,6 +439,30 @@ async fn proxy(State(state): State<AppState>, name: &'static str) -> Result<Json
 }
 
 #[derive(Deserialize)]
+struct PluginCall {
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+/// Plugins name their own methods. By convention `status`, `plugin.ui`, `plugin.i18n` and `*.get` only read, so anyone
+/// signed in may call them; everything else needs permission to change the network.
+async fn plugin_call(
+    State(state): State<AppState>,
+    Extension(who): Extension<Active>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(call): Json<PluginCall>,
+) -> Result<Json<Value>, Failure> {
+    let reads = matches!(call.method.as_str(), "status" | "plugin.ui" | "plugin.i18n")
+        || call.method.ends_with(".get");
+    if !reads {
+        require(&who, Permission::NetworkWrite)?;
+    }
+    let params = serde_json::json!({"id": id, "method": call.method, "params": call.params});
+    Ok(Json(state.0.agent.call(method::PLUGIN_CALL, params).await?))
+}
+
+#[derive(Deserialize)]
 struct LogParams {
     source: Option<String>,
     unit: Option<String>,
@@ -538,65 +594,64 @@ fn require(who: &Active, permission: Permission) -> Result<(), Failure> {
     }
 }
 
-/// The firewall and the network share one apply engine, so they share handlers:
-/// `NET` picks the agent method and the permission.
-async fn changes_call<const NET: bool>(
+/// The firewall, the network and DHCP/DNS share one apply engine, so they share
+/// handlers: `CAT` picks the agent method and the permission.
+const FIREWALL: u8 = 0;
+const NETWORK: u8 = 1;
+const DHCP: u8 = 2;
+const WIFI: u8 = 3;
+const WAN: u8 = 4;
+
+async fn changes_call<const CAT: u8>(
     state: &AppState,
     op: FirewallOp,
 ) -> Result<Json<Value>, Failure> {
     let params = serde_json::to_value(op).map_err(|_| Failure::from(unavailable()))?;
-    Ok(Json(
-        state
-            .0
-            .agent
-            .call(
-                if NET {
-                    method::NETWORK
-                } else {
-                    method::FIREWALL
-                },
-                params,
-            )
-            .await?,
-    ))
+    let name = match CAT {
+        NETWORK => method::NETWORK,
+        DHCP => method::DHCP,
+        WIFI => method::WIFI,
+        WAN => method::WAN,
+        _ => method::FIREWALL,
+    };
+    Ok(Json(state.0.agent.call(name, params).await?))
 }
 
-fn write_permission(net: bool) -> Permission {
-    if net {
-        Permission::NetworkWrite
-    } else {
+/// DHCP, DNS and Wi-Fi are network configuration: they need the same permission.
+fn write_permission(cat: u8) -> Permission {
+    if cat == FIREWALL {
         Permission::FirewallWrite
+    } else {
+        Permission::NetworkWrite
     }
 }
 
-async fn changes_get<const NET: bool>(
-    State(state): State<AppState>,
-) -> Result<Json<Value>, Failure> {
-    changes_call::<NET>(&state, FirewallOp::Get).await
+async fn changes_get<const CAT: u8>(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
+    changes_call::<CAT>(&state, FirewallOp::Get).await
 }
 
-async fn changes_plan<const NET: bool>(
+async fn changes_plan<const CAT: u8>(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, Failure> {
-    changes_call::<NET>(&state, FirewallOp::Plan).await
+    changes_call::<CAT>(&state, FirewallOp::Plan).await
 }
 
-async fn changes_save<const NET: bool>(
+async fn changes_save<const CAT: u8>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(config): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, write_permission(NET))?;
+    require(&who, write_permission(CAT))?;
     let actor = who.user.name;
-    changes_call::<NET>(&state, FirewallOp::Save { actor, config }).await
+    changes_call::<CAT>(&state, FirewallOp::Save { actor, config }).await
 }
 
-async fn changes_apply<const NET: bool>(
+async fn changes_apply<const CAT: u8>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, write_permission(NET))?;
-    changes_call::<NET>(
+    require(&who, write_permission(CAT))?;
+    changes_call::<CAT>(
         &state,
         FirewallOp::Apply {
             actor: who.user.name,
@@ -605,12 +660,12 @@ async fn changes_apply<const NET: bool>(
     .await
 }
 
-async fn changes_discard<const NET: bool>(
+async fn changes_discard<const CAT: u8>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, write_permission(NET))?;
-    changes_call::<NET>(
+    require(&who, write_permission(CAT))?;
+    changes_call::<CAT>(
         &state,
         FirewallOp::Discard {
             actor: who.user.name,
@@ -624,24 +679,24 @@ struct IdBody {
     id: String,
 }
 
-async fn changes_confirm<const NET: bool>(
+async fn changes_confirm<const CAT: u8>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, write_permission(NET))?;
+    require(&who, write_permission(CAT))?;
     let (actor, id) = (who.user.name, body.id);
-    changes_call::<NET>(&state, FirewallOp::Confirm { actor, id }).await
+    changes_call::<CAT>(&state, FirewallOp::Confirm { actor, id }).await
 }
 
-async fn changes_rollback<const NET: bool>(
+async fn changes_rollback<const CAT: u8>(
     State(state): State<AppState>,
     Extension(who): Extension<Active>,
     Json(body): Json<IdBody>,
 ) -> Result<Json<Value>, Failure> {
-    require(&who, write_permission(NET))?;
+    require(&who, write_permission(CAT))?;
     let (actor, id) = (who.user.name, body.id);
-    changes_call::<NET>(&state, FirewallOp::Rollback { actor, id }).await
+    changes_call::<CAT>(&state, FirewallOp::Rollback { actor, id }).await
 }
 
 // ───────────────────────── audit and last login ─────────────────────────

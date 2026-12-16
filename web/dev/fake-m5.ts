@@ -1,7 +1,6 @@
 import type {
   AuditState,
   FleetState,
-  PluginsState,
 } from "../src/api/types.ts";
 
 const fleetState: FleetState = {
@@ -138,130 +137,6 @@ const fleetState: FleetState = {
       machines: 1,
       updated: "19d ago",
       diff_summary: "VLAN 10/20/30, Tailscale subnet router",
-    },
-  ],
-};
-
-const pluginsState: PluginsState = {
-  installed: [
-    {
-      id: "plg-captive",
-      name: "Captive portal auto-login",
-      description: "Re-authenticate hotel and ferry Wi-Fi portals automatically.",
-      version: "1.2.0",
-      enabled: true,
-      status: "running",
-    },
-    {
-      id: "plg-cf",
-      name: "Cloudflare Tunnel",
-      description: "Expose internal services via zero-trust cloudflared.",
-      version: "2.4.1",
-      enabled: true,
-      status: "running",
-    },
-    {
-      id: "plg-dns",
-      name: "DNS filtering",
-      description: "Blocklists for ads, trackers, and malware domains.",
-      version: "1.8.0",
-      enabled: true,
-      status: "update",
-      update_version: "1.9.0",
-    },
-    {
-      id: "plg-wg",
-      name: "WireGuard VPN",
-      description: "Peer-to-peer encrypted tunnels and site-to-site routing.",
-      version: "3.0.2",
-      enabled: true,
-      status: "running",
-    },
-    {
-      id: "plg-ddns",
-      name: "DDNS & UPnP",
-      description: "Dynamic DNS updates and controlled port mapping.",
-      version: "1.1.4",
-      enabled: false,
-      status: "stopped",
-    },
-    {
-      id: "plg-notif",
-      name: "Notifications",
-      description: "Push alerts to Telegram, Slack, and webhook targets.",
-      version: "1.5.0",
-      enabled: true,
-      status: "running",
-    },
-  ],
-  catalog: [
-    {
-      id: "cat-speedtest",
-      name: "Scheduled speedtest",
-      description: "Run periodic Ookla/LibreSpeed benchmarks and log history.",
-      version: "1.0.3",
-      author: "lanfold-official",
-      permissions: ["network:wan-probe", "storage:metrics"],
-      sandbox: "seccomp-bpf + unprivileged uid 65534",
-    },
-    {
-      id: "cat-uptime",
-      name: "Uptime monitor",
-      description: "HTTP/ICMP checks for LAN servers and external endpoints.",
-      version: "1.4.2",
-      author: "lanfold-official",
-      permissions: ["network:icmp", "alerts:emit"],
-      sandbox: "seccomp-bpf + read-only rootfs",
-    },
-    {
-      id: "cat-wol",
-      name: "Wake-on-LAN scheduler",
-      description: "Send magic packets on schedule or via API trigger.",
-      version: "0.9.8",
-      author: "lanfold-official",
-      permissions: ["network:lan-broadcast"],
-      sandbox: "seccomp-bpf + cap_net_raw",
-    },
-    {
-      id: "cat-samba",
-      name: "Samba / NFS share",
-      description: "Share attached USB storage over SMBv3 and NFSv4.",
-      version: "2.1.0",
-      author: "lanfold-official",
-      permissions: ["storage:usb", "network:lan-bind"],
-      sandbox: "namespace-isolated",
-    },
-    {
-      id: "cat-ha",
-      name: "Home Assistant bridge",
-      description: "Publish device presence and router telemetry via MQTT.",
-      version: "1.6.1",
-      author: "ha-lanfold",
-      permissions: ["read:devices", "read:wan", "network:mqtt"],
-      sandbox: "seccomp-bpf + unprivileged uid 65534",
-    },
-    {
-      id: "cat-loki",
-      name: "Remote syslog / Loki",
-      description: "Stream structured journal and firewall logs to Loki.",
-      version: "1.1.0",
-      author: "lanfold-official",
-      permissions: ["read:logs", "network:egress"],
-      sandbox: "seccomp-bpf + read-only rootfs",
-    },
-  ],
-  sources: [
-    {
-      id: "src-1",
-      url: "https://plugins.lanfold.dev/index.json",
-      verified: true,
-      plugins_count: 42,
-    },
-    {
-      id: "src-2",
-      url: "https://github.com/ha-lanfold/catalog",
-      verified: false,
-      plugins_count: 6,
     },
   ],
 };
@@ -453,69 +328,6 @@ export function fleetAction(body: { action: string; ids?: string[]; template?: s
     }
   }
   return getFleet();
-}
-
-export function getPlugins(): PluginsState {
-  return structuredClone(pluginsState);
-}
-
-export function togglePlugin(id: string, enabled: boolean): PluginsState {
-  pluginsState.installed = pluginsState.installed.map((p) =>
-    p.id === id
-      ? { ...p, enabled, status: enabled ? (p.update_version ? "update" : "running") : "stopped" }
-      : p,
-  );
-  return getPlugins();
-}
-
-export function installPlugin(id: string): PluginsState {
-  const cat = pluginsState.catalog.find((c) => c.id === id);
-  if (cat && !pluginsState.installed.some((p) => p.id === id)) {
-    pluginsState.installed.push({
-      id: cat.id,
-      name: cat.name,
-      description: cat.description,
-      version: cat.version,
-      enabled: true,
-      status: "running",
-    });
-    pluginsState.catalog = pluginsState.catalog.filter((c) => c.id !== id);
-  }
-  return getPlugins();
-}
-
-export function uninstallPlugin(id: string): PluginsState {
-  pluginsState.installed = pluginsState.installed.filter((p) => p.id !== id);
-  return getPlugins();
-}
-
-export function updateAllPlugins(): PluginsState {
-  pluginsState.installed = pluginsState.installed.map((p) =>
-    p.update_version
-      ? {
-          id: p.id,
-          name: p.name,
-          description: p.description,
-          version: p.update_version,
-          enabled: p.enabled,
-          status: p.enabled ? "running" : "stopped",
-        }
-      : p,
-  );
-  return getPlugins();
-}
-
-export function addPluginSource(url: string): PluginsState {
-  const trimmed = url.trim();
-  if (trimmed) {
-    pluginsState.sources.push({
-      id: `src-${Date.now()}`,
-      url: trimmed,
-      verified: false,
-      plugins_count: 3,
-    });
-  }
-  return getPlugins();
 }
 
 export function getAudit(): AuditState {

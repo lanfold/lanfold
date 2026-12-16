@@ -5,7 +5,10 @@
 //! agent socket.
 
 pub mod api;
+pub mod dhcp;
 pub mod firewall;
 pub mod network;
 pub mod rpc;
 pub mod time;
+pub mod wan;
+pub mod wifi;

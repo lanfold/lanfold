@@ -1,0 +1,244 @@
+{
+ "ui": {
+  "sections": [
+   {
+    "fields": [
+     {
+      "format": "badge",
+      "key": "state",
+      "label_key": "captive.status.state"
+     },
+     {
+      "format": "text",
+      "key": "detail",
+      "label_key": "captive.status.detail"
+     },
+     {
+      "format": "time",
+      "key": "checked_at",
+      "label_key": "captive.status.checked_at"
+     },
+     {
+      "format": "time",
+      "key": "last_login_at",
+      "label_key": "captive.status.last_login_at"
+     },
+     {
+      "format": "text",
+      "key": "logins",
+      "label_key": "captive.status.logins"
+     }
+    ],
+    "kind": "status",
+    "method": "status",
+    "title_key": "captive.status.title"
+   },
+   {
+    "kind": "action",
+    "label_key": "captive.action.login_now",
+    "method": "login.now"
+   },
+   {
+    "fields": [
+     {
+      "hint_key": "captive.config.enabled_hint",
+      "key": "enabled",
+      "label_key": "captive.config.enabled",
+      "type": "switch"
+     },
+     {
+      "hint_key": "captive.config.check_url_hint",
+      "key": "check_url",
+      "label_key": "captive.config.check_url",
+      "type": "text"
+     },
+     {
+      "key": "interval_s",
+      "label_key": "captive.config.interval_s",
+      "max": 3600,
+      "min": 5,
+      "type": "number"
+     },
+     {
+      "add_label_key": "captive.config.profiles_add",
+      "default": {
+       "match_host": "",
+       "name": "",
+       "steps": []
+      },
+      "fields": [
+       {
+        "key": "name",
+        "label_key": "captive.profile.name",
+        "type": "text"
+       },
+       {
+        "hint_key": "captive.profile.match_host_hint",
+        "key": "match_host",
+        "label_key": "captive.profile.match_host",
+        "type": "text"
+       },
+       {
+        "add_label_key": "captive.profile.steps_add",
+        "default": {
+         "form": [],
+         "method": "POST",
+         "path": "/"
+        },
+        "fields": [
+         {
+          "key": "method",
+          "label_key": "captive.step.method",
+          "options": [
+           {
+            "label_key": "captive.method.GET",
+            "value": "GET"
+           },
+           {
+            "label_key": "captive.method.POST",
+            "value": "POST"
+           }
+          ],
+          "type": "select"
+         },
+         {
+          "hint_key": "captive.step.path_hint",
+          "key": "path",
+          "label_key": "captive.step.path",
+          "type": "text"
+         },
+         {
+          "add_label_key": "captive.step.form_add",
+          "default": {
+           "name": "",
+           "secret": false,
+           "value": ""
+          },
+          "fields": [
+           {
+            "key": "name",
+            "label_key": "captive.field.name",
+            "type": "text"
+           },
+           {
+            "hint_key": "captive.field.value_hint",
+            "key": "value",
+            "label_key": "captive.field.value",
+            "secret_if": "secret",
+            "type": "text"
+           },
+           {
+            "key": "secret",
+            "label_key": "captive.field.secret",
+            "type": "switch"
+           }
+          ],
+          "key": "form",
+          "label_key": "captive.step.form",
+          "title": "name",
+          "type": "list"
+         }
+        ],
+        "key": "steps",
+        "label_key": "captive.profile.steps",
+        "title": "path",
+        "type": "list"
+       }
+      ],
+      "key": "profiles",
+      "label_key": "captive.config.profiles",
+      "title": "name",
+      "type": "list"
+     }
+    ],
+    "get": "config.get",
+    "kind": "form",
+    "set": "config.set",
+    "title_key": "captive.config.title"
+   }
+  ],
+  "version": 1
+ },
+ "i18n": {
+  "en": {
+   "captive.action.login_now": "Check and sign in now",
+   "captive.config.check_url": "Check address",
+   "captive.config.check_url_hint": "A page that answers 204 when the link is open",
+   "captive.config.enabled": "Sign in automatically",
+   "captive.config.enabled_hint": "Look at the link regularly and sign in when a portal is in the way",
+   "captive.config.interval_s": "Check every (s)",
+   "captive.config.profiles": "Portals",
+   "captive.config.profiles_add": "Add portal",
+   "captive.config.title": "Settings",
+   "captive.field.name": "Field name",
+   "captive.field.secret": "Secret (password)",
+   "captive.field.value": "Value",
+   "captive.field.value_hint": "Left empty on a secret field keeps the stored value",
+   "captive.menu": "Captive portal",
+   "captive.method.GET": "GET",
+   "captive.method.POST": "POST",
+   "captive.profile.match_host": "Portal host contains",
+   "captive.profile.match_host_hint": "A piece of the portal's host name, such as wifi.example.com",
+   "captive.profile.name": "Name",
+   "captive.profile.steps": "Steps",
+   "captive.profile.steps_add": "Add step",
+   "captive.status.checked_at": "Last check",
+   "captive.status.detail": "Detail",
+   "captive.status.last_login_at": "Last sign-in",
+   "captive.status.logins": "Sign-ins so far",
+   "captive.status.state": "State",
+   "captive.status.state.disabled": "Off",
+   "captive.status.state.failed": "Sign-in failed",
+   "captive.status.state.logged_in": "Signed in",
+   "captive.status.state.offline": "No connection",
+   "captive.status.state.online": "Online",
+   "captive.status.state.unknown": "Not checked yet",
+   "captive.status.title": "Status",
+   "captive.step.form": "Form fields",
+   "captive.step.form_add": "Add field",
+   "captive.step.method": "Method",
+   "captive.step.path": "Path",
+   "captive.step.path_hint": "Starts with /. {query} is the query string of the page the portal sent you to"
+  },
+  "th": {
+   "captive.action.login_now": "ตรวจและล็อกอินตอนนี้",
+   "captive.config.check_url": "ที่อยู่สำหรับตรวจ",
+   "captive.config.check_url_hint": "หน้าที่ตอบ 204 เมื่อลิงก์เปิดอยู่",
+   "captive.config.enabled": "ล็อกอินอัตโนมัติ",
+   "captive.config.enabled_hint": "ตรวจลิงก์เป็นระยะ และล็อกอินเมื่อมี portal ขวางอยู่",
+   "captive.config.interval_s": "ตรวจทุก (วินาที)",
+   "captive.config.profiles": "Portal",
+   "captive.config.profiles_add": "เพิ่ม portal",
+   "captive.config.title": "ตั้งค่า",
+   "captive.field.name": "ชื่อช่อง",
+   "captive.field.secret": "ความลับ (รหัสผ่าน)",
+   "captive.field.value": "ค่า",
+   "captive.field.value_hint": "เว้นว่างในช่องลับเพื่อใช้ค่าที่เก็บไว้",
+   "captive.menu": "Captive portal",
+   "captive.method.GET": "GET",
+   "captive.method.POST": "POST",
+   "captive.profile.match_host": "host ของ portal มีคำว่า",
+   "captive.profile.match_host_hint": "ส่วนหนึ่งของชื่อ host ของ portal เช่น wifi.example.com",
+   "captive.profile.name": "ชื่อ",
+   "captive.profile.steps": "ขั้นตอน",
+   "captive.profile.steps_add": "เพิ่มขั้นตอน",
+   "captive.status.checked_at": "ตรวจล่าสุด",
+   "captive.status.detail": "รายละเอียด",
+   "captive.status.last_login_at": "ล็อกอินล่าสุด",
+   "captive.status.logins": "ล็อกอินไปแล้ว (ครั้ง)",
+   "captive.status.state": "สถานะ",
+   "captive.status.state.disabled": "ปิดอยู่",
+   "captive.status.state.failed": "ล็อกอินไม่สำเร็จ",
+   "captive.status.state.logged_in": "ล็อกอินแล้ว",
+   "captive.status.state.offline": "ไม่มีการเชื่อมต่อ",
+   "captive.status.state.online": "ออนไลน์",
+   "captive.status.state.unknown": "ยังไม่ได้ตรวจ",
+   "captive.status.title": "สถานะ",
+   "captive.step.form": "ช่องของฟอร์ม",
+   "captive.step.form_add": "เพิ่มช่อง",
+   "captive.step.method": "เมธอด",
+   "captive.step.path": "พาธ",
+   "captive.step.path_hint": "ขึ้นต้นด้วย / ส่วน {query} คือ query string ของหน้าที่ portal ส่งคุณไป"
+  }
+ }
+}

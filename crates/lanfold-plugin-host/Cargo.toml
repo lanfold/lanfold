@@ -1,12 +1,35 @@
 [package]
 name = "lanfold-plugin-host"
-description = "Lanfold plugin host: manifest loading, signature verification, lifecycle and permission broker."
+description = "Lanfold plugin host: manifest loading, lifecycle and calls to installed plugins."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
+autotests = false
+
+[dependencies]
+lanfold-core.workspace = true
+lanfold-plugin-sdk.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+tokio = { workspace = true, features = ["process", "time", "rt", "net", "io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "process", "time", "net", "io-util"] }
+
+# A plugin the tests start for real (not installed anywhere).
+[[bin]]
+name = "lanfold-plugin-fake"
+path = "tests/fake_plugin.rs"
+test = false
+doc = false
+
+[[test]]
+name = "lifecycle"
+path = "tests/lifecycle.rs"
 
 [lints]
 workspace = true

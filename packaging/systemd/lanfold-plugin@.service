@@ -1,0 +1,50 @@
+# One instance per installed plugin: lanfold-plugin@<id>.service. The agent starts it
+# (`lanfold-agent --plugins-sandbox systemd`) and writes a drop-in under /run/systemd/system with
+# the plugin's own ExecStart and, when its manifest asks for no network host, PrivateNetwork=yes.
+# Do not enable it by hand.
+[Unit]
+Description=Lanfold plugin %i (sandboxed)
+
+[Service]
+Type=simple
+# Replaced by the drop-in the agent writes; this line only keeps the template valid.
+ExecStart=/bin/false
+# A throwaway user per plugin: no home, no login, no shared files with Lanfold.
+DynamicUser=yes
+RuntimeDirectory=lanfold-plugin-%i
+RuntimeDirectoryMode=0755
+StateDirectory=lanfold-plugin/%i
+StateDirectoryMode=0700
+# The agent (root) connects to the socket in the runtime directory; nobody else needs to.
+UMask=0077
+Restart=no
+
+# What the plugin may touch: its own two directories, read-only everything else.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Unix sockets for its own server; IP only when the plugin has a network (PrivateNetwork covers the rest).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=256M
+TasksMax=64

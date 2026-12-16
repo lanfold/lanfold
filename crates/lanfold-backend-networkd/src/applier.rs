@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lanfold_core::apply::{Applier, BoxFuture};
-use lanfold_proto::network::{InterfaceConfig, NetworkConfig};
+use lanfold_core::health::NetworkHealth;
+use lanfold_proto::network::{NetworkConfig, describe};
 use serde_json::Value;
 
 use crate::render::{MARKER, file_name, interface_of, is_ours_by_name, render};
@@ -55,11 +56,7 @@ type Files = BTreeMap<String, String>;
 pub struct NetworkdApplier {
     dir: PathBuf,
     runner: Arc<dyn Runner>,
-    route_table: PathBuf,
-    /// How long `health` waits for a default route to come back (DHCP takes a moment).
-    settle: Duration,
-    /// Whether the system had an IPv4 default route just before the last apply.
-    had_default: Mutex<bool>,
+    health: NetworkHealth,
 }
 
 impl std::fmt::Debug for NetworkdApplier {
@@ -73,26 +70,33 @@ impl std::fmt::Debug for NetworkdApplier {
 impl NetworkdApplier {
     /// `dir` is networkd's configuration directory (`/etc/systemd/network`).
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self::with(
-            dir,
+        Self::build(
+            dir.into(),
             Arc::new(SystemRunner),
-            "/proc/net/route".into(),
-            Duration::from_secs(15),
+            NetworkHealth::system(Duration::from_secs(15)),
         )
     }
 
+    /// For tests: scripted `networkctl`, and only the default route is checked,
+    /// in a route table the test provides.
     pub fn with(
         dir: impl Into<PathBuf>,
         runner: Arc<dyn Runner>,
         route_table: PathBuf,
         settle: Duration,
     ) -> Self {
-        Self {
-            dir: dir.into(),
+        Self::build(
+            dir.into(),
             runner,
-            route_table,
-            settle,
-            had_default: Mutex::new(false),
+            NetworkHealth::route_only(route_table, settle),
+        )
+    }
+
+    fn build(dir: PathBuf, runner: Arc<dyn Runner>, health: NetworkHealth) -> Self {
+        Self {
+            dir,
+            runner,
+            health,
         }
     }
 
@@ -193,42 +197,6 @@ impl NetworkdApplier {
         }
         Ok(())
     }
-
-    fn default_route(&self) -> bool {
-        std::fs::read_to_string(&self.route_table).is_ok_and(|t| has_default_route(&t))
-    }
-}
-
-/// `/proc/net/route`: a default route has destination and mask 0 and the UP flag.
-fn has_default_route(table: &str) -> bool {
-    table.lines().skip(1).any(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        f.len() > 7
-            && f[1] == "00000000"
-            && f[7] == "00000000"
-            && u32::from_str_radix(f[3], 16).is_ok_and(|flags| flags & 1 == 1)
-    })
-}
-
-fn summary(i: &InterfaceConfig) -> String {
-    let mut parts = Vec::new();
-    if i.dhcp {
-        parts.push("DHCP".to_owned());
-    }
-    if !i.addresses.is_empty() {
-        parts.push(i.addresses.join(", "));
-    }
-    if let Some(gw) = i.gateway {
-        parts.push(format!("gateway {gw}"));
-    }
-    if !i.dns.is_empty() {
-        let dns: Vec<String> = i.dns.iter().map(ToString::to_string).collect();
-        parts.push(format!("DNS {}", dns.join(", ")));
-    }
-    if let Some(mtu) = i.mtu {
-        parts.push(format!("MTU {mtu}"));
-    }
-    parts.join("; ")
 }
 
 impl Applier for NetworkdApplier {
@@ -251,25 +219,7 @@ impl Applier for NetworkdApplier {
                 Some(c) => Self::parse(c)?,
                 None => NetworkConfig::default(),
             };
-            let mut lines = Vec::new();
-            for i in &want.interfaces {
-                match have.interfaces.iter().find(|h| h.name == i.name) {
-                    None => lines.push(format!("{}: set to {}", i.name, summary(i))),
-                    Some(h) if h != i => {
-                        lines.push(format!("{}: change to {}", i.name, summary(i)))
-                    }
-                    Some(_) => {}
-                }
-            }
-            for h in &have.interfaces {
-                if !want.interfaces.iter().any(|i| i.name == h.name) {
-                    lines.push(format!(
-                        "{}: no longer managed by Lanfold (the system's own configuration applies)",
-                        h.name
-                    ));
-                }
-            }
-            Ok(lines)
+            Ok(describe(&have, &want))
         })
     }
 
@@ -288,10 +238,7 @@ impl Applier for NetworkdApplier {
                 .map(|i| (file_name(&i.name), render(i)))
                 .collect();
             let before = self.read_ours()?;
-            *self
-                .had_default
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = self.default_route();
+            self.health.remember().await;
             self.write_files(&want)?;
             self.reload(&before, &want, true).await
         })
@@ -308,33 +255,22 @@ impl Applier for NetworkdApplier {
     }
 
     fn health(&self) -> BoxFuture<'_, Result<(), String>> {
-        Box::pin(async move {
-            let needed = *self
-                .had_default
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !needed {
-                return Ok(());
-            }
-            let step = Duration::from_millis(500);
-            let mut waited = Duration::ZERO;
-            loop {
-                if self.default_route() {
-                    return Ok(());
-                }
-                if waited >= self.settle {
-                    return Err("the system lost its default route".to_owned());
-                }
-                tokio::time::sleep(step).await;
-                waited += step;
-            }
-        })
+        Box::pin(self.health.wait())
+    }
+
+    fn backend(&self) -> &'static str {
+        "systemd-networkd"
+    }
+
+    fn features(&self) -> &'static [&'static str] {
+        &["dhcp_server"]
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
@@ -582,17 +518,5 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn default_route_parsing_is_strict() {
-        assert!(has_default_route(WITH_DEFAULT));
-        assert!(!has_default_route(NO_DEFAULT));
-        let down = WITH_DEFAULT.replace("0003", "0002");
-        assert!(
-            !has_default_route(&down),
-            "a route that is not UP does not count"
-        );
-        assert!(!has_default_route(""));
     }
 }

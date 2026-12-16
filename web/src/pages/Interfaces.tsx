@@ -1,4 +1,4 @@
-import { interfacesQuery, sessionQuery } from "@/api/queries.ts";
+import { dhcpConfigQuery, interfacesQuery, sessionQuery } from "@/api/queries.ts";
 import type { InterfaceView } from "@/api/types.ts";
 import { KeyValues, PageHeader } from "@/components/page.tsx";
 import { QueryState } from "@/components/QueryState.tsx";
@@ -18,6 +18,7 @@ export function InterfacesPage() {
   const { t, tDynamic, lang } = useI18n();
   const ifaces = useQuery(interfacesQuery);
   const session = useQuery(sessionQuery);
+  const dhcp = useQuery(dhcpConfigQuery);
   const net = useAddressing(session.data?.user.role === "admin");
   const [editing, setEditing] = useState<InterfaceView | null>(null);
 
@@ -87,6 +88,9 @@ export function InterfacesPage() {
           iface={editing}
           saved={configOf(net.view, editing.device)}
           saving={net.saving}
+          canServe={net.view?.features?.includes("dhcp_server") ?? false}
+          serveElsewhere={dhcp.isSuccess}
+          backend={net.view?.backend}
           onSave={(next) => net.setInterface(editing.device, next)}
           onStop={() => net.setInterface(editing.device, null)}
           onClose={() => setEditing(null)}

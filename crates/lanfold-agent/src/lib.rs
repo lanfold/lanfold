@@ -6,5 +6,6 @@
 pub mod agent;
 mod firewall;
 pub mod parse;
+pub mod plugins;
 #[cfg(unix)]
 pub mod server;

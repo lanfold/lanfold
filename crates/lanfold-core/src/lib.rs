@@ -4,5 +4,7 @@
 
 pub mod apply;
 pub mod audit;
+pub mod cmd;
 pub mod fake;
+pub mod health;
 pub mod store;
